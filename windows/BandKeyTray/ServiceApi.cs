@@ -2,6 +2,8 @@ namespace BandKeyTray;
 
 internal sealed record PairingInfo(string DeviceName, string Pin, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
 
+internal sealed record PairingModeState(bool Success, DateTimeOffset? ExpiresAt, string Error);
+
 internal sealed record DeviceInfo(
     string DeviceId,
     string Name,
@@ -36,6 +38,8 @@ internal sealed class ServiceApi
     public Task<ServiceStatus?> GetStatusAsync() => TrayPipeClient.GetStatusAsync();
 
     public Task<PairingInfo?> GetPairingAsync() => TrayPipeClient.GetPairingAsync();
+
+    public Task<PairingModeState> OpenPairingAsync() => TrayPipeClient.OpenPairingAsync();
 
     public Task<List<DeviceInfo>> GetDevicesAsync() => TrayPipeClient.GetDevicesAsync();
 

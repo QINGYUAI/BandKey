@@ -264,8 +264,8 @@ internal sealed class TrayPopoverForm : TechForm
         actions.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
         actions.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
 
-        ConfigureAction(_pairingAction, "查看配对 PIN", TechActionGlyph.Key, true);
-        _pairingAction.SubText = "等待手机发起配对";
+        ConfigureAction(_pairingAction, "配对新设备", TechActionGlyph.Key, true);
+        _pairingAction.SubText = "开启 5 分钟配对模式";
         _pairingAction.Dock = DockStyle.Fill;
         _pairingAction.Margin = new Padding(0, 0, 0, 6);
         actions.SetColumnSpan(_pairingAction, 2);
@@ -560,7 +560,7 @@ internal sealed class TrayPopoverForm : TechForm
         {
             _servicePill.SetStatus("等待配对", TechPalette.Warning);
             _heroTitle.Text = ble.ConnectedClients > 0 ? "手机已连接" : "等待手机配对";
-            _heroDescription.Text = "在手机上发起配对\n电脑会显示 6 位一次性 PIN";
+            _heroDescription.Text = "先在托盘开启配对模式\n再用手机发起配对";
             _trustRing.Tone = TechPalette.Violet;
         }
         else if (!credentialSet)
@@ -613,7 +613,7 @@ internal sealed class TrayPopoverForm : TechForm
                 : TechPalette.Warning;
 
         _pairingAction.SubText = pairing is null
-            ? "等待手机发起配对"
+            ? "开启 5 分钟配对模式"
             : $"新请求 · {FormatPin(pairing.Pin)}";
         _devicesAction.SubText = online ? $"{paired} 台已授权" : "服务离线";
         _credentialAction.SubText = credentialSet

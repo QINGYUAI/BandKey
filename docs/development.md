@@ -9,6 +9,7 @@
 | .NET SDK | 8.0，构建 Windows 服务和托盘 |
 | Visual Studio 2022 Build Tools | MSVC v143、Windows 11 SDK 22621、CMake，构建 CP |
 | Inno Setup | 6.x，生成 Windows 安装包 |
+| Windows SDK signtool | 对发布二进制和安装包做 Authenticode 签名 |
 | JDK | 17，构建 Android |
 | Android SDK | Platform 35、Build Tools；设置 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT` |
 | Python | 3.x，运行 LAN smoke test |
@@ -68,12 +69,43 @@ regsvr32 windows\BandKeyCredentialProvider\build\Release\BandKeyCredentialProvid
 
 ```powershell
 $dll = "windows\BandKeyService\bin\Release\net8.0\BandKeyService.dll"
+$runDir = Join-Path $env:TEMP 'bandkey_dev'
+New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 & $dotnet $dll --urls http://127.0.0.1:23234 `
-  --config "$env:TEMP\bandkey_devices.json" --pair-pin 123456 --dev
+  --config "$runDir\devices.json" --pair-pin 123456 --dev
 ```
 
 `--dev` 会放宽凭据和 CP 连接检查，只用于联调，不能用于正式安装。开发服务的设备
-文件位于 `%TEMP%`，不要拿它和 `C:\ProgramData\BandKey\devices.json` 比较。
+文件应放在 `%TEMP%\bandkey_*` 专用目录，不要拿它和
+`C:\ProgramData\BandKey\devices.json` 比较。服务会拒绝在 `%TEMP%` 根目录、
+`ProgramData` 等共享目录上自动修改 ACL，避免误伤其他程序的数据。
+
+### Windows 代码签名
+
+正式发布必须使用受信任的 Authenticode 代码签名证书。证书应导入当前用户或本机的
+“个人”证书存储，并确保私钥可被构建账户使用。`build-release.ps1` 会通过 Windows
+SDK 的 `signtool.exe` 依次签名服务、托盘、凭据提供程序和最终安装包，再执行
+`signtool verify /pa`。
+
+```powershell
+$env:BANDKEY_SIGN_CERT_THUMBPRINT = "证书 SHA-1 thumbprint"
+.\build-release.ps1
+```
+
+也可以显式传参：
+
+```powershell
+.\build-release.ps1 -CertificateThumbprint 0123456789ABCDEF0123456789ABCDEF01234567
+```
+
+仅在本机验证 Windows 构建、且不会通过应用内更新分发时，可使用：
+
+```powershell
+.\build-release.ps1 -SkipAndroid -AllowUnsignedWindows
+```
+
+该开关不会改变客户端默认安全策略。应用内更新仍会拒绝未签名安装包，除非测试进程
+显式设置 `BANDKEY_ALLOW_UNSIGNED_UPDATES=1`。
 
 ## Android 构建
 
@@ -162,6 +194,12 @@ BLE 自检：
 powershell -ExecutionPolicy Bypass -File tools\pipe_management_test.ps1
 ```
 
+安全加固回归（配对窗口、限速、消息上限、时间戳、数据目录边界、设备库恢复）：
+
+```powershell
+python tools\security_regression_test.py
+```
+
 BLE 需要 Windows 10 1809+ 和支持 Peripheral 角色的适配器。同一适配器同时广播和
 扫描时，本机通常扫描不到自己的广播，这是协议栈行为。
 
@@ -176,8 +214,8 @@ BLE 需要 Windows 10 1809+ 和支持 Peripheral 角色的适配器。同一适�
 | `windows\BandKeyTray\BandKeyTray.csproj` | `<Version>x.y.z</Version>` |
 | `android\app\build.gradle.kts` | `bandKeyVersionName` 和 `versionCode` |
 
-`versionCode` 必须单调递增，不能重复使用已发布的值。当前版本为 `1.8.7` /
-`versionCode 14`。
+`versionCode` 必须单调递增，不能重复使用已发布的值。当前版本为 `1.8.8` /
+`versionCode 15`。
 
 ## 统一打包
 
@@ -194,13 +232,16 @@ BLE 需要 Windows 10 1809+ 和支持 Peripheral 角色的适配器。同一适�
 .\build-release.ps1 -SkipWindows
 ```
 
+正式 Windows 构建需要代码签名证书；各签名目标及其验证方式见上文
+“Windows 代码签名”。
+
 产物固定输出：
 
 ```text
 dist/
-├── 1.8.7/
-│   ├── BandKey-1.8.7-windows-x64.exe
-│   ├── BandKey-1.8.7-android.apk
+├── 1.8.8/
+│   ├── BandKey-1.8.8-windows-x64.exe
+│   ├── BandKey-1.8.8-android.apk
 │   └── SHA256SUMS.txt
 └── latest/
     ├── BandKey-Setup.exe
@@ -230,9 +271,15 @@ dist/
 1. 更新版本号和 `docs/release-notes.md`，并把当前版本段落另存为临时
    `release-body.md`；不要直接把累计版本记录作为 Release 说明上传。
 2. 完整构建并执行测试。
-3. 校验 `dist\<version>\SHA256SUMS.txt`。
-4. 提交并推送，创建带注释的版本标签。
-5. 创建 Release 并上传 Windows、Android 和校验文件。
+3. 确认 Windows 安装包和内部可执行文件都已签名：
+
+   ```powershell
+   Get-AuthenticodeSignature "dist\<version>\BandKey-<version>-windows-x64.exe"
+   ```
+
+4. 校验 `dist\<version>\SHA256SUMS.txt`。
+5. 提交并推送，创建带注释的版本标签。
+6. 创建 Release 并上传 Windows、Android 和校验文件。
 
 命令示例（将 `x.y.z` 替换为实际版本）：
 

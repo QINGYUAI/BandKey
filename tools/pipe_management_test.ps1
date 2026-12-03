@@ -1,16 +1,30 @@
 $ErrorActionPreference = 'Stop'
 
+function Get-FreeTcpPort {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, 0)
+    $listener.Start()
+    try { return $listener.LocalEndpoint.Port } finally { $listener.Stop() }
+}
+
+function Get-FreeUdpPort {
+    $socket = [System.Net.Sockets.UdpClient]::new(0)
+    try { return $socket.Client.LocalEndPoint.Port } finally { $socket.Dispose() }
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 $dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
 $dll = Join-Path $root 'windows\BandKeyService\bin\Release\net8.0\BandKeyService.dll'
 $suffix = '_test_' + [guid]::NewGuid().ToString('N').Substring(0, 8)
-$cfg = Join-Path $env:TEMP "bandkey_pipe_management$suffix.json"
-$key = Join-Path $env:TEMP "bandkey_pipe_management$suffix.pem"
+$runDir = Join-Path $env:TEMP "bandkey_pipe_management$suffix"
+$cfg = Join-Path $runDir 'devices.json'
+$key = Join-Path $runDir 'phone_key.pem'
 $client = Join-Path $root 'tools\simulate_phone.py'
 $trayPipe = 'BandKeyTrayPipe' + $suffix
-$port = 23237
+$port = Get-FreeTcpPort
+do { $lanTcpPort = Get-FreeTcpPort } while ($lanTcpPort -eq $port)
+$lanUdpPort = Get-FreeUdpPort
 
-Remove-Item $cfg, $key -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 
 function Invoke-TrayPipe {
     param(
@@ -44,9 +58,10 @@ function Invoke-TrayPipe {
 }
 
 $serviceJob = Start-Job -ScriptBlock {
-    param($d, $serviceDll, $config, $listenPort, $pipeSuffix)
-    & $d $serviceDll --urls "http://127.0.0.1:$listenPort" --config $config --pair-pin 123456 --pipe-suffix $pipeSuffix
-} -ArgumentList $dotnet, $dll, $cfg, $port, $suffix
+    param($d, $serviceDll, $config, $listenPort, $pipeSuffix, $lanTcp, $lanUdp)
+    & $d $serviceDll --urls "http://127.0.0.1:$listenPort" --config $config --pair-pin 123456 `
+        --pipe-suffix $pipeSuffix --lan-tcp-port $lanTcp --lan-udp-port $lanUdp
+} -ArgumentList $dotnet, $dll, $cfg, $port, $suffix, $lanTcpPort, $lanUdpPort
 
 try {
     $deadline = (Get-Date).AddSeconds(15)
@@ -80,6 +95,11 @@ try {
     }
     if ($null -ne $snapshot.pairing) {
         throw "GET_SNAPSHOT pairing should be null: $($snapshot | ConvertTo-Json -Compress)"
+    }
+
+    $pairingMode = Invoke-TrayPipe $trayPipe @{ cmd = 'OPEN_PAIRING' }
+    if ($pairingMode.event -ne 'PAIRING_MODE' -or $pairingMode.success -ne $true) {
+        throw "OPEN_PAIRING failed: $($pairingMode | ConvertTo-Json -Compress)"
     }
 
     python $client --url "ws://127.0.0.1:$port/bandkey" --keyfile $key --pin 123456
@@ -151,4 +171,5 @@ finally {
         Write-Output '===== SERVICE OUTPUT ====='
         $serviceOutput
     }
+    Remove-Item -LiteralPath $runDir -Recurse -Force -ErrorAction SilentlyContinue
 }

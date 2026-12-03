@@ -21,6 +21,8 @@ internal sealed record UpdateRelease(
 
 internal sealed record UpdateCheckResult(UpdateRelease Release, bool IsNewer);
 
+internal sealed record DownloadedInstaller(string Path, string Sha256);
+
 internal sealed class UpdateCheckException : Exception
 {
     public UpdateCheckException(string message, Exception? inner = null)
@@ -125,7 +127,7 @@ internal static class UpdateChecker
         return new UpdateCheckResult(release, version > CurrentVersion);
     }
 
-    public static async Task<string> DownloadAndVerifyAsync(
+    public static async Task<DownloadedInstaller> DownloadAndVerifyAsync(
         UpdateRelease release,
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default)
@@ -213,9 +215,10 @@ internal static class UpdateChecker
                     $"安装包 SHA-256 校验失败（期望 {expected[..12]}…，实际 {actual[..12]}…）");
             }
 
+            AuthenticodeVerifier.RequireTrustedSignature(temporaryPath, "下载的安装包");
             File.Move(temporaryPath, finalPath, overwrite: true);
             progress?.Report(100);
-            return finalPath;
+            return new DownloadedInstaller(finalPath, actual);
         }
         catch
         {
@@ -235,17 +238,33 @@ internal static class UpdateChecker
         }
     }
 
-    public static void LaunchInstaller(string path)
+    public static async Task LaunchInstallerAsync(
+        DownloadedInstaller installer,
+        CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(path))
+        if (!File.Exists(installer.Path))
         {
             throw new UpdateCheckException("安装包不存在，请重新下载");
         }
 
+        string actual;
+        await using (var file = File.OpenRead(installer.Path))
+        {
+            actual = Convert.ToHexString(
+                await SHA256.HashDataAsync(file, cancellationToken));
+        }
+
+        if (!string.Equals(installer.Sha256, actual, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UpdateCheckException(
+                "安装包在下载后已被修改，SHA-256 复核失败。已阻止启动安装程序。");
+        }
+
+        AuthenticodeVerifier.RequireTrustedSignature(installer.Path, "安装包启动前");
         Process.Start(new ProcessStartInfo
         {
-            FileName = path,
-            WorkingDirectory = Path.GetDirectoryName(path) ?? string.Empty,
+            FileName = installer.Path,
+            WorkingDirectory = Path.GetDirectoryName(installer.Path) ?? string.Empty,
             UseShellExecute = true,
             Verb = "runas"
         });

@@ -9,10 +9,31 @@ var options = CommandLine.Parse(args);
 var dataDir = Path.GetDirectoryName(Path.GetFullPath(options.ConfigFile)) ?? "";
 ServiceLog.Initialize(dataDir);
 
+try
+{
+    DataDirectorySecurity.EnsureProtected(dataDir, options.DevMode);
+    ServiceLog.Write("[security] data directory ACL verified");
+}
+catch (Exception ex)
+{
+    ServiceLog.Write($"[security] data directory ACL check failed: {ex.Message}");
+    throw;
+}
+
 var store = new DeviceStore(options.ConfigFile);
 store.Load();
 
-var pairing = new PairingManager(options.PairPin, Path.Combine(dataDir, "last_pairing_pin.txt"));
+var legacyPinFile = Path.Combine(dataDir, "last_pairing_pin.txt");
+try
+{
+    File.Delete(legacyPinFile);
+}
+catch
+{
+    // 旧版展示文件清理失败不影响启动
+}
+
+var pairing = new PairingManager(options.PairPin);
 var verifier = new UnlockVerifier(store);
 var credentials = new CredentialStore(dataDir);
 var autoUnlock = new AutoUnlockState(() =>
@@ -32,8 +53,8 @@ var router = new RouterContext(
     activity,
     outcomes,
     options.DevMode);
-pipes.SetRpcHandler(text => MessageRouter.Handle(text, router));
-var lan = new LanListener(router);
+pipes.SetRpcHandler(text => MessageRouter.Handle(text, router, "tray"));
+var lan = new LanListener(router, options.LanTcpPort, options.LanUdpPort);
 pipes.SetLanListener(lan);
 pipes.Start();
 lan.Start();
@@ -71,6 +92,9 @@ app.Lifetime.ApplicationStopping.Register(() =>
 app.UseWebSockets();
 
 app.MapGet("/health", () => Results.Text("ok"));
+using var webSocketSlots = new SemaphoreSlim(
+    NetworkGuard.MaxWebSocketConnections,
+    NetworkGuard.MaxWebSocketConnections);
 
 // 生产环境不暴露 HTTP 管理接口；开发模式保留，便于本地回归测试。
 if (options.DevMode)
@@ -94,37 +118,95 @@ app.Map("/bandkey", async context =>
         return;
     }
 
-    using var ws = await context.WebSockets.AcceptWebSocketAsync();
-    var buffer = new byte[65536];
-
-    while (ws.State == WebSocketState.Open)
+    if (!await webSocketSlots.WaitAsync(0, context.RequestAborted))
     {
-        using var ms = new MemoryStream();
-        WebSocketReceiveResult result;
-        do
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        await context.Response.WriteAsync("too many connections");
+        return;
+    }
+
+    try
+    {
+        using var ws = await context.WebSockets.AcceptWebSocketAsync();
+        var buffer = new byte[8192];
+        var sourceKey = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+        while (ws.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
         {
-            result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), CancellationToken.None);
+            using var ms = new MemoryStream();
+            WebSocketReceiveResult result;
+            var messageTooLarge = false;
+            using var receiveTimeout = CancellationTokenSource.CreateLinkedTokenSource(
+                context.RequestAborted);
+            receiveTimeout.CancelAfter(NetworkGuard.ClientIdleTimeout);
+            try
+            {
+                do
+                {
+                    result = await ws.ReceiveAsync(
+                        new ArraySegment<byte>(buffer),
+                        receiveTimeout.Token);
+                    if (result.MessageType == WebSocketMessageType.Close)
+                    {
+                        break;
+                    }
+
+                    if (ms.Length + result.Count > NetworkGuard.MaxProtocolBytes)
+                    {
+                        messageTooLarge = true;
+                        break;
+                    }
+
+                    ms.Write(buffer, 0, result.Count);
+                }
+                while (!result.EndOfMessage);
+            }
+            catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+            {
+                ServiceLog.Write($"[websocket] idle client disconnected: {sourceKey}");
+                break;
+            }
+
             if (result.MessageType == WebSocketMessageType.Close)
             {
                 break;
             }
 
-            ms.Write(buffer, 0, result.Count);
-        }
-        while (!result.EndOfMessage);
+            if (messageTooLarge)
+            {
+                await ws.CloseOutputAsync(
+                    WebSocketCloseStatus.MessageTooBig,
+                    "message too large",
+                    CancellationToken.None);
+                break;
+            }
 
-        if (result.MessageType == WebSocketMessageType.Close)
-        {
-            break;
-        }
+            if (result.MessageType != WebSocketMessageType.Text)
+            {
+                await ws.CloseOutputAsync(
+                    WebSocketCloseStatus.InvalidMessageType,
+                    "text messages only",
+                    CancellationToken.None);
+                break;
+            }
 
-        if (result.MessageType == WebSocketMessageType.Text)
-        {
             var text = Encoding.UTF8.GetString(ms.ToArray());
-            var reply = MessageRouter.Handle(text, router);
+            var reply = MessageRouter.Handle(text, router, sourceKey);
             var bytes = Encoding.UTF8.GetBytes(reply);
-            await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None);
+            await ws.SendAsync(
+                new ArraySegment<byte>(bytes),
+                WebSocketMessageType.Text,
+                true,
+                context.RequestAborted);
         }
+    }
+    catch (OperationCanceledException)
+    {
+        // 客户端断开或服务停止
+    }
+    finally
+    {
+        webSocketSlots.Release();
     }
 });
 
@@ -167,8 +249,8 @@ static void MapDevelopmentEndpoints(
             isLocked = pipes.IsCredentialProviderConnected,
             lanTcpListening = lan.TcpListening,
             lanUdpListening = lan.UdpListening,
-            lanTcpPort = LanListener.TcpPort,
-            lanUdpPort = LanListener.UdpPort,
+            lanTcpPort = lan.TcpPort,
+            lanUdpPort = lan.UdpPort,
             lastUnlockMethod = recent.LastUnlockMethod,
             nfcKeyHint = recent.NfcKeyHint,
             nfcLastUsedAt = recent.NfcLastUsedAt,
@@ -185,6 +267,33 @@ static void MapDevelopmentEndpoints(
 
         var info = pairing.Current();
         return info is null ? Results.NoContent() : Results.Json(info);
+    });
+
+    app.MapPost("/pairing/open", (HttpContext context) =>
+    {
+        if (!IsLoopback(context))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        var result = pairing.OpenWindow();
+        return Results.Json(new
+        {
+            ok = result.Ok,
+            expiresAt = result.ExpiresAt,
+            error = result.Error
+        }, statusCode: result.Ok ? StatusCodes.Status200OK : StatusCodes.Status429TooManyRequests);
+    });
+
+    app.MapPost("/pairing/close", (HttpContext context) =>
+    {
+        if (!IsLoopback(context))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        pairing.CloseWindow();
+        return Results.Ok(new { ok = true });
     });
 
     app.MapGet("/devices", (HttpContext context) => IsLoopback(context)

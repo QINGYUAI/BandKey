@@ -2,7 +2,9 @@
 param(
     [string]$Version,
     [switch]$SkipWindows,
-    [switch]$SkipAndroid
+    [switch]$SkipAndroid,
+    [string]$CertificateThumbprint = $env:BANDKEY_SIGN_CERT_THUMBPRINT,
+    [switch]$AllowUnsignedWindows
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,9 +65,54 @@ if (-not $iscc) {
     throw 'ISCC.exe not found. Install Inno Setup 6 first.'
 }
 
+$signTool = $null
+if (-not $SkipWindows -and -not $AllowUnsignedWindows) {
+    if (-not $CertificateThumbprint) {
+        throw 'Windows release requires Authenticode signing. Set BANDKEY_SIGN_CERT_THUMBPRINT or pass -CertificateThumbprint. Use -AllowUnsignedWindows only for local test builds.'
+    }
+
+    $signTool = Get-ChildItem `
+        -Path 'C:\Program Files (x86)\Windows Kits\10\bin' `
+        -Filter signtool.exe `
+        -Recurse `
+        -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+        Sort-Object FullName -Descending |
+        Select-Object -First 1 -ExpandProperty FullName
+    if (-not $signTool) {
+        throw 'signtool.exe not found. Install the Windows SDK code-signing tools.'
+    }
+}
+
+function Invoke-CodeSign {
+    param([string]$Path)
+
+    if ($AllowUnsignedWindows) {
+        return
+    }
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        throw "Code-signing target not found: $Path"
+    }
+
+    Write-Host "==> Sign $Path"
+    & $signTool sign /sha1 $CertificateThumbprint /fd SHA256 `
+        /tr 'http://timestamp.digicert.com' /td SHA256 $Path
+    if ($LASTEXITCODE -ne 0) {
+        throw "signtool sign failed with exit code ${LASTEXITCODE}: $Path"
+    }
+
+    & $signTool verify /pa /v $Path
+    if ($LASTEXITCODE -ne 0) {
+        throw "signtool verify failed with exit code ${LASTEXITCODE}: $Path"
+    }
+}
+
 $distRoot = Join-Path $root 'dist'
 $versionDir = Join-Path $distRoot $Version
 $latestDir = Join-Path $distRoot 'latest'
+$setupSource = Join-Path $versionDir "BandKey-$Version-windows-x64.exe"
+$androidSource = Join-Path $versionDir "BandKey-$Version-android.apk"
 New-Item -ItemType Directory -Force -Path $versionDir, $latestDir | Out-Null
 foreach ($name in @('BandKey-Setup.exe', 'BandKey.apk', 'SHA256SUMS.txt', 'VERSION.txt')) {
     $path = Join-Path $latestDir $name
@@ -81,6 +128,7 @@ if (-not $SkipWindows) {
     if ($LASTEXITCODE -ne 0) {
         throw "BandKeyService publish failed with exit code $LASTEXITCODE"
     }
+    Invoke-CodeSign (Join-Path $root 'windows\BandKeyService\bin\Release\net8.0\win-x64\publish\BandKeyService.exe')
 
     Write-Host '==> Publish Windows Tray'
     & $dotnet publish $trayProject -c Release -r win-x64 --self-contained true `
@@ -88,6 +136,7 @@ if (-not $SkipWindows) {
     if ($LASTEXITCODE -ne 0) {
         throw "BandKeyTray publish failed with exit code $LASTEXITCODE"
     }
+    Invoke-CodeSign (Join-Path $root 'windows\BandKeyTray\bin\Release\net8.0-windows10.0.19041.0\win-x64\publish\BandKeyTray.exe')
 
     Write-Host '==> Build Credential Provider'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass `
@@ -95,12 +144,14 @@ if (-not $SkipWindows) {
     if ($LASTEXITCODE -ne 0) {
         throw "Credential Provider build failed with exit code $LASTEXITCODE"
     }
+    Invoke-CodeSign (Join-Path $root 'windows\BandKeyCredentialProvider\build\Release\BandKeyCredentialProvider.dll')
 
     Write-Host '==> Build Windows installer'
     & $iscc $issPath
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup failed with exit code $LASTEXITCODE"
     }
+    Invoke-CodeSign $setupSource
 }
 
 if (-not $SkipAndroid) {
@@ -119,8 +170,9 @@ if (-not $SkipAndroid) {
         -Destination (Join-Path $versionDir "BandKey-$Version-android.apk") -Force
 }
 
-$setupSource = Join-Path $versionDir "BandKey-$Version-windows-x64.exe"
-$androidSource = Join-Path $versionDir "BandKey-$Version-android.apk"
+if (-not $SkipWindows -and $AllowUnsignedWindows) {
+    Write-Warning 'Windows artifacts are unsigned. Do not publish this build as an in-app update.'
+}
 if (Test-Path -LiteralPath $setupSource) {
     Copy-Item -LiteralPath $setupSource -Destination (Join-Path $latestDir 'BandKey-Setup.exe') -Force
 }

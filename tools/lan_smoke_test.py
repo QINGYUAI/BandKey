@@ -6,6 +6,7 @@ import os
 import socket
 import sys
 import time
+import urllib.request
 import uuid
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -28,18 +29,34 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--pin", default="123456")
+    parser.add_argument("--tcp-port", type=int, default=47321)
+    parser.add_argument("--udp-port", type=int, default=47322)
     parser.add_argument("--keyfile", default=os.path.join(os.environ.get("TEMP", "."), "bandkey_lan_key.pem"))
+    parser.add_argument("--dev-http-port", type=int, default=0, help="开发模式下通过本机 HTTP 开启配对窗口")
     args = parser.parse_args()
+
+    if args.dev_http_port:
+        request = urllib.request.Request(
+            f"http://{args.host}:{args.dev_http_port}/pairing/open",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            print("open_pairing:", response.read().decode("utf-8"))
 
     udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp.settimeout(3)
-    udp.sendto(b"BANDKEY_DISCOVER", (args.host, 47322))
+    udp.sendto(b"BANDKEY_DISCOVER", (args.host, args.udp_port))
     discovery, _ = udp.recvfrom(4096)
     print("discover:", discovery.decode("utf-8"))
+    discovered = json.loads(discovery.decode("utf-8"))
+    if discovered.get("port") != args.tcp_port:
+        raise RuntimeError(f"发现响应端口不正确：{discovered.get('port')}")
     udp.close()
 
     key = load_or_create_key(args.keyfile)
-    sock = socket.create_connection((args.host, 47321), 5)
+    sock = socket.create_connection((args.host, args.tcp_port), 5)
     sock.settimeout(10)
     stream = sock.makefile("rwb")
     try:

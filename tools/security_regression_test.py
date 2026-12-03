@@ -45,7 +45,13 @@ def sign_p1363(key, data: bytes) -> str:
 
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
+        sock.bind(("0.0.0.0", 0))
+        return sock.getsockname()[1]
+
+
+def free_udp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("0.0.0.0", 0))
         return sock.getsockname()[1]
 
 
@@ -70,21 +76,52 @@ def get_json(port: int, path: str):
         return json.loads(response.read().decode())
 
 
-def start_service(port: int, config: Path, pipe_suffix: str) -> subprocess.Popen:
+def post_json(port: int, path: str, payload: dict | None = None):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        data=json.dumps(payload or {}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with opener.open(request, timeout=3) as response:
+        return json.loads(response.read().decode())
+
+
+def open_pairing(port: int) -> None:
+    result = post_json(port, "/pairing/open")
+    assert result["ok"] is True, result
+
+
+def start_service(
+    port: int,
+    config: Path,
+    pipe_suffix: str,
+    lan_tcp_port: int,
+    lan_udp_port: int,
+    dev_mode: bool = True,
+) -> subprocess.Popen:
+    arguments = [
+        str(DOTNET),
+        str(SERVICE_DLL),
+        "--urls",
+        f"http://127.0.0.1:{port}",
+        "--config",
+        str(config),
+        "--pair-pin",
+        PIN,
+        "--pipe-suffix",
+        pipe_suffix,
+        "--lan-tcp-port",
+        str(lan_tcp_port),
+        "--lan-udp-port",
+        str(lan_udp_port),
+    ]
+    if dev_mode:
+        arguments.append("--dev")
+
     return subprocess.Popen(
-        [
-            str(DOTNET),
-            str(SERVICE_DLL),
-            "--urls",
-            f"http://127.0.0.1:{port}",
-            "--config",
-            str(config),
-            "--pair-pin",
-            PIN,
-            "--dev",
-            "--pipe-suffix",
-            pipe_suffix,
-        ],
+        arguments,
         cwd=str(ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -105,6 +142,33 @@ def stop_service(process: subprocess.Popen | None) -> str:
         process.kill()
         output, _ = process.communicate(timeout=5)
     return output
+
+
+def test_rejects_shared_data_directory(
+    temp: Path,
+    port: int,
+    pipe_suffix: str,
+    lan_tcp_port: int,
+    lan_udp_port: int,
+) -> None:
+    shared_directory = temp / "shared"
+    shared_directory.mkdir()
+    process = start_service(
+        port,
+        shared_directory / "devices.json",
+        pipe_suffix + "_shared",
+        lan_tcp_port,
+        lan_udp_port,
+        dev_mode=False,
+    )
+    try:
+        output, _ = process.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        stop_service(process)
+        raise AssertionError("服务未拒绝共享数据目录，且仍在运行")
+
+    assert process.returncode != 0, "服务不应在共享目录上启动"
+    assert "ACL" in output, output
 
 
 async def send(ws, message: dict) -> dict:
@@ -131,6 +195,48 @@ async def pair(ws, key, pin: str) -> dict:
             "payload": {"pairingId": challenge["payload"]["pairingId"], "pin": pin},
         },
     )
+
+
+async def test_pairing_requires_window(url: str) -> None:
+    key = ec.generate_private_key(ec.SECP256R1())
+    async with websockets.connect(url) as ws:
+        result = await send(
+            ws,
+            {
+                "type": "pair_request",
+                "payload": {
+                    "deviceName": "未开启配对模式",
+                    "devicePublicKey": public_spki_b64(key),
+                },
+            },
+        )
+        assert result["payload"]["code"] == "pairing_closed", result
+
+
+async def test_websocket_message_limit(url: str) -> None:
+    async with websockets.connect(url) as ws:
+        await ws.send("x" * (16 * 1024 + 1))
+        try:
+            await asyncio.wait_for(ws.recv(), timeout=3)
+        except websockets.ConnectionClosed as exc:
+            assert exc.code == 1009, exc
+            return
+        raise AssertionError("超大 WebSocket 消息未被拒绝")
+
+
+def test_lan_message_limit(port: int) -> None:
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.settimeout(5)
+        try:
+            sock.sendall(b"x" * (16 * 1024 + 1024))
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+        try:
+            remaining = sock.recv(1)
+        except ConnectionResetError:
+            remaining = b""
+        assert remaining == b"", "LAN 超长无换行消息未触发断连"
 
 
 async def test_pairing_lock(url: str) -> None:
@@ -223,6 +329,36 @@ async def add_second_device(url: str) -> None:
         assert paired["type"] == "pair_success", paired
 
 
+async def test_pairing_request_rate_limit(url: str) -> None:
+    async with websockets.connect(url) as ws:
+        for index in range(2):
+            key = ec.generate_private_key(ec.SECP256R1())
+            challenge = await send(
+                ws,
+                {
+                    "type": "pair_request",
+                    "payload": {
+                        "deviceName": f"速率测试 {index}",
+                        "devicePublicKey": public_spki_b64(key),
+                    },
+                },
+            )
+            assert challenge["type"] == "pair_challenge", challenge
+
+        key = ec.generate_private_key(ec.SECP256R1())
+        limited = await send(
+            ws,
+            {
+                "type": "pair_request",
+                "payload": {
+                    "deviceName": "速率限制",
+                    "devicePublicKey": public_spki_b64(key),
+                },
+            },
+        )
+        assert limited["payload"]["code"] == "pairing_rate_limited", limited
+
+
 def main() -> None:
     for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         os.environ.pop(key, None)
@@ -235,16 +371,32 @@ def main() -> None:
         temp = Path(temp_dir)
         config = temp / "devices.json"
         port = free_port()
+        lan_tcp_port = free_port()
+        while lan_tcp_port == port:
+            lan_tcp_port = free_port()
+        lan_udp_port = free_udp_port()
         pipe_suffix = f"_security_{os.getpid()}"
         url = f"ws://127.0.0.1:{port}/bandkey"
         process = None
         try:
-            process = start_service(port, config, pipe_suffix)
+            test_rejects_shared_data_directory(
+                temp,
+                port,
+                pipe_suffix,
+                lan_tcp_port,
+                lan_udp_port,
+            )
+            process = start_service(port, config, pipe_suffix, lan_tcp_port, lan_udp_port)
             wait_health(port, process)
 
+            asyncio.run(test_pairing_requires_window(url))
+            asyncio.run(test_websocket_message_limit(url))
+            test_lan_message_limit(lan_tcp_port)
+            open_pairing(port)
             asyncio.run(test_pairing_lock(url))
             asyncio.run(test_timestamps(url))
             asyncio.run(add_second_device(url))
+            asyncio.run(test_pairing_request_rate_limit(url))
 
             devices = get_json(port, "/devices")
             assert len(devices) == 2, devices
@@ -254,7 +406,7 @@ def main() -> None:
             process = None
             config.write_text("{ broken json", encoding="utf-8")
 
-            process = start_service(port, config, pipe_suffix)
+            process = start_service(port, config, pipe_suffix, lan_tcp_port, lan_udp_port)
             wait_health(port, process)
             recovered = get_json(port, "/devices")
             assert len(recovered) == 1, recovered

@@ -8,6 +8,17 @@ if ($DropAfterSubmit -and $DropWithoutResult) {
     throw 'DropAfterSubmit and DropWithoutResult cannot be used together'
 }
 
+function Get-FreeTcpPort {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, 0)
+    $listener.Start()
+    try { return $listener.LocalEndpoint.Port } finally { $listener.Stop() }
+}
+
+function Get-FreeUdpPort {
+    $socket = [System.Net.Sockets.UdpClient]::new(0)
+    try { return $socket.Client.LocalEndPoint.Port } finally { $socket.Dispose() }
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 $dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
 $dll = Join-Path $root 'windows\BandKeyService\bin\Release\net8.0\BandKeyService.dll'
@@ -19,14 +30,17 @@ $key = Join-Path $runDir 'phone_key.pem'
 $probeOut = Join-Path $runDir 'probe.log'
 $outcomeDir = Join-Path $runDir 'outcomes'
 $client = Join-Path $root 'tools\simulate_phone.py'
-$port = 23236
+$port = Get-FreeTcpPort
+do { $lanTcpPort = Get-FreeTcpPort } while ($lanTcpPort -eq $port)
+$lanUdpPort = Get-FreeUdpPort
 
 New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 
 $serviceJob = Start-Job -ScriptBlock {
-    param($d, $serviceDll, $config, $listenPort, $suffix)
-    & $d $serviceDll --urls "http://127.0.0.1:$listenPort" --config $config --pair-pin 123456 --dev --pipe-suffix $suffix
-} -ArgumentList $dotnet, $dll, $cfg, $port, $pipeSuffix
+    param($d, $serviceDll, $config, $listenPort, $suffix, $lanTcp, $lanUdp)
+    & $d $serviceDll --urls "http://127.0.0.1:$listenPort" --config $config --pair-pin 123456 --dev `
+        --pipe-suffix $suffix --lan-tcp-port $lanTcp --lan-udp-port $lanUdp
+} -ArgumentList $dotnet, $dll, $cfg, $port, $pipeSuffix, $lanTcpPort, $lanUdpPort
 
 $probeJob = $null
 try {
@@ -42,6 +56,8 @@ try {
     }
     if (-not $ready) { throw 'service did not start in time' }
 
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/pairing/open" `
+        -ContentType 'application/json' -Body '{}' -TimeoutSec 5 | Out-Null
     $probeJob = Start-Job -ScriptBlock {
         param($out, $seconds, $pipeName, $dropAfterSubmit, $dropWithoutResult, $journalDir)
         $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', $pipeName, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)

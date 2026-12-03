@@ -16,7 +16,7 @@ internal sealed class UpdateDialog : TechForm
     private readonly Label _releaseLink = new();
     private CancellationTokenSource? _operation;
     private UpdateCheckResult? _check;
-    private string? _lastInstallerPath;
+    private DownloadedInstaller? _lastInstaller;
     private string _releaseUrl = UpdateChecker.ReleasesUrl;
     private bool _busy;
     private bool _closed;
@@ -61,7 +61,7 @@ internal sealed class UpdateDialog : TechForm
 
         var kicker = new Label
         {
-            Text = "GITHUB RELEASE / SHA-256 VERIFIED",
+            Text = "GITHUB RELEASE / SHA-256 + SIGNATURE",
             AutoSize = true,
             Font = TechPalette.Caption,
             ForeColor = TechPalette.Mint,
@@ -96,7 +96,7 @@ internal sealed class UpdateDialog : TechForm
 
         var subtitle = new Label
         {
-            Text = "从官方仓库读取稳定版 Release，下载完成后先校验安装包完整性。",
+            Text = "从官方仓库读取稳定版 Release，下载后校验完整性，启动前复核哈希与数字签名。",
             AutoSize = false,
             Dock = DockStyle.Fill,
             Font = TechPalette.Body,
@@ -335,7 +335,7 @@ internal sealed class UpdateDialog : TechForm
         _operation = new CancellationTokenSource();
         SetBusy(true, "正在检查更新", TechPalette.Muted);
         _check = null;
-        _lastInstallerPath = null;
+        _lastInstaller = null;
         _downloadButton.Text = "检查中";
         _downloadButton.Enabled = false;
         _statusNote.NoteText = "正在连接 GitHub Release…";
@@ -389,7 +389,7 @@ internal sealed class UpdateDialog : TechForm
             {
                 SetBusy(false, "发现新版本", TechPalette.Mint);
                 UpdateStatus(
-                    $"v{result.Release.VersionName} 可用 · {FormatSize(result.Release.Installer.Size)} · SHA-256 校验后安装",
+                    $"v{result.Release.VersionName} 可用 · {FormatSize(result.Release.Installer.Size)} · 完整性与签名校验后安装",
                     TechPalette.Mint);
                 _downloadButton.Text = $"下载 v{result.Release.VersionName}";
                 _downloadButton.Enabled = true;
@@ -445,7 +445,7 @@ internal sealed class UpdateDialog : TechForm
 
         try
         {
-            var path = await UpdateChecker.DownloadAndVerifyAsync(
+            var installer = await UpdateChecker.DownloadAndVerifyAsync(
                 check.Release,
                 progress,
                 _operation.Token);
@@ -455,10 +455,10 @@ internal sealed class UpdateDialog : TechForm
             }
 
             SetBusy(false, "校验通过", TechPalette.Mint);
-            UpdateStatus("安装包已下载并通过 SHA-256 校验，可以开始安装。", TechPalette.Mint);
+            UpdateStatus("安装包已通过 SHA-256 与数字签名校验，可以开始安装。", TechPalette.Mint);
             _downloadButton.Text = "安装更新";
             _downloadButton.Enabled = true;
-            _lastInstallerPath = path;
+            _lastInstaller = installer;
         }
         catch (OperationCanceledException)
         {
@@ -479,18 +479,18 @@ internal sealed class UpdateDialog : TechForm
 
     private async void OnDownloadActionClick(object? sender, EventArgs e)
     {
-        if (!string.IsNullOrWhiteSpace(_lastInstallerPath))
+        if (_lastInstaller is not null)
         {
-            InstallFromLastDownload(sender, e);
+            await InstallFromLastDownloadAsync();
             return;
         }
 
         await DownloadAsync();
     }
 
-    private void InstallFromLastDownload(object? sender, EventArgs e)
+    private async Task InstallFromLastDownloadAsync()
     {
-        if (string.IsNullOrWhiteSpace(_lastInstallerPath))
+        if (_lastInstaller is null)
         {
             return;
         }
@@ -510,11 +510,15 @@ internal sealed class UpdateDialog : TechForm
 
         try
         {
-            UpdateChecker.LaunchInstaller(_lastInstallerPath);
+            SetBusy(true, "正在复核安装包", TechPalette.Violet);
+            UpdateStatus("正在复核安装包哈希与数字签名…", TechPalette.Violet);
+            await UpdateChecker.LaunchInstallerAsync(_lastInstaller);
             Close();
         }
         catch (Exception ex)
         {
+            SetBusy(false, "安装包校验失败", TechPalette.Danger);
+            UpdateStatus("安装包复核失败，已阻止启动安装程序。", TechPalette.Danger);
             TechMessageBox.Show(
                 this,
                 "无法启动安装程序：" + ex.Message,

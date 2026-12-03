@@ -1,6 +1,6 @@
 # BandKey 通信协议 v2
 
-> 适用版本：`1.8.7` · [文档索引](README.md) · [系统架构](architecture.md) ·
+> 适用版本：`1.8.8` · [文档索引](README.md) · [系统架构](architecture.md) ·
 > [安全模型](security.md)
 
 手机（Android）与 Windows 服务（`BandKeyService`）之间使用同一套 JSON 消息与签名
@@ -44,6 +44,9 @@ NDJSON 通道要求每条消息以 `\n` 结尾。当前实现的消息上限：
 
 ### 1. 发起配对
 
+配对默认关闭。用户必须先在电脑托盘或控制中心点击“配对新设备”，服务才会打开
+5 分钟配对窗口。窗口外发送 `pair_request` 会返回 `pairing_closed`。
+
 ```json
 {
   "type": "pair_request",
@@ -62,7 +65,7 @@ NDJSON 通道要求每条消息以 `\n` 结尾。当前实现的消息上限：
 - 同一 `installId` 再次配对时，原地轮换公钥并更新 `lastPairedAt`，`deviceId` 与创建时间保持不变，不新增记录。
 - 旧版本客户端不发送 `installId`，电脑端仍按公钥去重，并在列表中标记为“旧记录”。
 
-服务端在电脑托盘生成 6 位 PIN（不回传给手机），返回：
+服务端为本次请求生成 6 位 PIN（只在电脑托盘显示、不回传手机），返回：
 
 ```json
 { "type": "pair_challenge", "payload": { "pairingId": "…" } }
@@ -86,7 +89,12 @@ NDJSON 通道要求每条消息以 `\n` 结尾。当前实现的消息上限：
 }
 ```
 
-PIN 有效期 5 分钟；确认成功或过期后失效。错误 PIN 可在有效期内重试，但同一配对请求连续输错 5 次后会立即锁定，需要重新发起配对。
+PIN 有效期不超过 5 分钟配对窗口；确认成功或过期后失效。错误 PIN 可在有效期内
+重试，但同一配对请求连续输错 5 次后会立即失效。服务端还会按来源和全局限制请求
+速率、限制同时待确认的请求，并在跨请求累计失败过多时进入约 15 分钟冷却。
+
+配对窗口关闭、请求过于频繁、已有其他待确认请求或进入失败冷却时，分别返回
+`pairing_closed`、`pairing_rate_limited`、`pairing_busy`、`pairing_locked`。
 
 ## 撤销授权
 
@@ -229,7 +237,8 @@ unlock:<deviceId>:<nonce>:<timestamp>
 | `bad_json` | JSON 解析失败 |
 | `bad_key` | 公钥格式无效 |
 | `unknown_type` | 未知消息类型 |
-| `unknown_pairing` / `wrong_pin` / `pairing_locked` | 配对不存在、PIN 错误或错误次数过多已锁定 |
+| `pairing_closed` / `pairing_rate_limited` / `pairing_busy` / `pairing_locked` | 未开启配对窗口、请求限速、待确认请求已满或失败冷却中 |
+| `unknown_pairing` / `wrong_pin` / `pairing_expired` | 配对不存在、PIN 错误或 PIN 已过期 |
 | `unknown_device` | 设备未配对或已被删除 |
 | `timestamp_out_of_range` | 时间戳非法或超出 ±120 秒 |
 | `invalid_nonce` / `replayed_nonce` | nonce 非法或已使用 |

@@ -4,7 +4,7 @@
 ;   dotnet publish windows\BandKeyTray     -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
 ; 并用 CMake 编译 BandKeyCredentialProvider.dll
 
-#define AppVersion "1.8.7"
+#define AppVersion "1.8.8"
 #define RepositoryUrl "https://github.com/QINGYUAI/BandKey"
 #define DocsUrl "https://github.com/QINGYUAI/BandKey/tree/main/docs"
 #define ReleasesUrl "https://github.com/QINGYUAI/BandKey/releases/latest"
@@ -76,8 +76,6 @@ Root: HKCR; Subkey: "CLSID\{{E86A4C6E-5B8A-4C2D-9F3A-1B2C3D4E5F60}\InprocServer3
 #endif
 
 [Run]
-Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\BandKey"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"" /C"
-Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\BandKey\outcomes"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"" /C"
 Filename: "{sys}\sc.exe"; Parameters: "create BandKeyService binPath= ""{app}\BandKeyService.exe"" start= auto DisplayName= ""电脑钥匙服务"""; Flags: runhidden; Check: not ServiceExists
 Filename: "{sys}\sc.exe"; Parameters: "config BandKeyService binPath= ""{app}\BandKeyService.exe"" start= auto DisplayName= ""电脑钥匙服务"""; Flags: runhidden; Check: ServiceExists
 Filename: "{sys}\sc.exe"; Parameters: "failure BandKeyService reset= 86400 actions= restart/5000/restart/15000/restart/60000"; Flags: runhidden
@@ -103,6 +101,26 @@ begin
   Result := Exec(ExpandConstant('{sys}\sc.exe'), 'query BandKeyService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
 end;
 
+procedure SecureDataDirectory;
+var
+  ResultCode: Integer;
+  DataDirectory: String;
+begin
+  DataDirectory := ExpandConstant('{commonappdata}\BandKey');
+  ForceDirectories(DataDirectory);
+  if (not Exec(
+        ExpandConstant('{sys}\icacls.exe'),
+        '"' + DataDirectory + '" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /T /Q',
+        '',
+        SW_HIDE,
+        ewWaitUntilTerminated,
+        ResultCode))
+     or (ResultCode <> 0) then
+  begin
+    RaiseException('无法设置 BandKey 数据目录权限，安装已中止。请以管理员身份重新运行安装程序。');
+  end;
+end;
+
 procedure ConfigureFirewall;
 var
   ResultCode: Integer;
@@ -120,6 +138,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
+    SecureDataDirectory;
     ConfigureFirewall;
   end;
 end;

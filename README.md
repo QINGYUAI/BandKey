@@ -4,7 +4,7 @@
 Android 客户端、Windows 服务、Winlogon 凭据提供程序、BLE/局域网通道、托盘程序和
 安装脚本。
 
-> 当前版本：`1.8.7` · [下载最新版](https://github.com/QINGYUAI/BandKey/releases/latest) ·
+> 当前版本：`1.8.8` · [下载最新版](https://github.com/QINGYUAI/BandKey/releases/latest) ·
 > [快速开始](docs/getting-started.md) · [文档索引](docs/README.md)
 
 ## 功能
@@ -16,8 +16,8 @@ Android 客户端、Windows 服务、Winlogon 凭据提供程序、BLE/局域网
 - **锁屏/息屏 NFC 自动解锁**：开启后由 Android NFC 系统分发启动，不要求 App 在
   前台；实际可用性受手机厂商策略影响。
 - **桌面小组件**：支持 Android/MIUI 不同尺寸的一键解锁、状态展示和 NFC 开关。
-- **应用内更新**：Windows 托盘和 Android 设置页均可检查 GitHub Stable Release，
-  下载后校验 SHA-256，再由用户确认安装。
+- **应用内更新**：Windows 托盘和 Android 设置页均可检查 GitHub Stable Release。
+  Windows 安装包还要求有效的 Authenticode 数字签名，校验通过后才允许启动。
 - **本机凭据保护**：Windows 密码由 DPAPI `LocalMachine` 加密，CP 不联网。
 - **科技风控制中心**：托盘、配对、设备和凭据窗口使用统一的“信任仪表”视觉。
 - **品牌化安装体验**：安装器使用深色安全仪表欢迎页、专属图标和中文安装说明。
@@ -46,7 +46,8 @@ Credential Provider（LogonUI）→ Windows 登录
 ## 安全模型
 
 - 解锁由手机 ECDSA P-256 私钥签名，服务端校验 nonce 和时间戳，重放请求会被拒绝。
-- 配对 PIN 只在电脑托盘显示，有效 5 分钟，连续输错 5 次锁定。
+- 配对必须先由电脑托盘显式开启 5 分钟配对模式；PIN 只在托盘显示，请求受限速、
+  单实例上限和失败冷却约束。
 - Windows 密码只在托盘通过受保护管道提交，服务二次验证后用 DPAPI 加密保存。
 - 凭据提供程序运行在 SYSTEM/Winlogon 上下文，只读取本机凭据文件，不直接联网。
 - NFC 卡只保存随机令牌，不含 Windows 密码、手机私钥或原始 UID。
@@ -81,8 +82,9 @@ Credential Provider（LogonUI）→ Windows 登录
 
 ### 4. 配对
 
-在手机 App 中点击“配对”，电脑托盘会显示 6 位 PIN；将 PIN 输入手机完成配对。
-配对成功后手机保存 `deviceId`、公钥和私钥，电脑保存已授权设备。
+先在电脑托盘或控制中心点击“配对新设备”，开启 5 分钟配对模式；然后在手机 App
+中点击“配对”并输入托盘显示的 6 位 PIN。配对成功后手机保存 `deviceId`、公钥和
+私钥，电脑保存已授权设备。
 
 ### 5. 锁定并测试
 
@@ -155,7 +157,9 @@ Android Release 构建需要本机 `android/keystore.properties` 和 keystore，
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\e2e_test.ps1
 powershell -ExecutionPolicy Bypass -File tools\pipe_e2e_test.ps1
+powershell -ExecutionPolicy Bypass -File tools\pipe_management_test.ps1
 python tools\lan_smoke_test.py
+python tools\security_regression_test.py
 ```
 
 ### 统一打包
@@ -165,6 +169,10 @@ python tools\lan_smoke_test.py
 .\build-release.ps1 -SkipAndroid
 .\build-release.ps1 -SkipWindows
 ```
+
+正式 Windows 构建必须通过 `BANDKEY_SIGN_CERT_THUMBPRINT` 或
+`-CertificateThumbprint` 指定代码签名证书。只在本机验证未签名构建时才使用
+`-AllowUnsignedWindows`；应用内更新默认仍会拒绝未签名安装包。
 
 产物固定输出到：
 
@@ -197,8 +205,8 @@ dist\latest\BandKey.apk
 ## 版本状态
 
 - 协议版本：v2
-- Android：`1.8.7` / `versionCode 14`
-- Windows Service / Tray：`1.8.7`
+- Android：`1.8.8` / `versionCode 15`
+- Windows Service / Tray：`1.8.8`
 - 最新 Release：[v1.8.6](https://github.com/QINGYUAI/BandKey/releases/tag/v1.8.6)
 
 已知待完善：真实 Winlogon 全链路回归、证书登录、心跳与连接状态可视化、安装包体积

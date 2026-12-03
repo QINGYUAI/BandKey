@@ -11,7 +11,7 @@ public static class MessageRouter
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    public static string Handle(string json, RouterContext context)
+    public static string Handle(string json, RouterContext context, string? sourceKey = null)
     {
         try
         {
@@ -35,11 +35,17 @@ public static class MessageRouter
                         return Error("bad_request", "缺少 devicePublicKey");
                     }
 
-                    var (pairingId, _) = context.Pairing.StartPairing(
+                    var result = context.Pairing.StartPairing(
                         request.DeviceName ?? "",
                         request.DevicePublicKey,
-                        request.InstallId);
-                    return Ok(MessageTypes.PairChallenge, new PairChallengeResponse(pairingId));
+                        request.InstallId,
+                        sourceKey);
+                    if (!result.Ok)
+                    {
+                        return Error(result.Error, PairingErrorMessage(result.Error));
+                    }
+
+                    return Ok(MessageTypes.PairChallenge, new PairChallengeResponse(result.PairingId!));
                 }
 
                 case MessageTypes.PairConfirm:
@@ -230,6 +236,18 @@ public static class MessageRouter
     {
         var version = typeof(MessageRouter).Assembly.GetName().Version;
         return version is null ? "0.0.0" : $"{version.Major}.{version.Minor}.{version.Build}";
+    }
+
+    private static string PairingErrorMessage(string error)
+    {
+        return error switch
+        {
+            "pairing_closed" => "请在电脑托盘中选择“配对新设备”后重试",
+            "pairing_rate_limited" => "配对请求过于频繁，请稍后重试",
+            "pairing_locked" => "配对尝试次数过多，请稍后重试",
+            "pairing_busy" => "当前已有其他配对请求，请先完成或重新开启配对模式",
+            _ => "配对请求被拒绝"
+        };
     }
 }
 

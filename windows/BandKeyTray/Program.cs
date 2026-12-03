@@ -9,7 +9,7 @@ internal static class Program
 {
     private static readonly ServiceApi Api = new();
     private static readonly ToolStripMenuItem ServiceItem = new("服务状态：检查中…");
-    private static readonly ToolStripMenuItem PairingItem = new("查看配对 PIN");
+    private static readonly ToolStripMenuItem PairingItem = new("配对新设备…");
 
     private static NotifyIcon? _tray;
     private static Icon? _trayIcon;
@@ -279,7 +279,7 @@ internal static class Program
             if (pairing is null)
             {
                 _lastNotifiedPin = null;
-                PairingItem.Text = "查看配对 PIN";
+                PairingItem.Text = "配对新设备…";
                 return;
             }
 
@@ -368,7 +368,7 @@ internal static class Program
     {
         ServiceItem.Text = "服务状态：未运行";
         ServiceItem.ForeColor = TechPalette.Danger;
-        PairingItem.Text = "查看配对 PIN";
+        PairingItem.Text = "配对新设备…";
         _lastNotifiedPin = null;
     }
 
@@ -452,11 +452,25 @@ internal static class Program
             var pairing = await Api.GetPairingAsync();
             if (pairing is null)
             {
+                var mode = await Api.OpenPairingAsync();
+                if (!mode.Success)
+                {
+                    var message = mode.Error switch
+                    {
+                        "pairing_locked" => "配对尝试次数过多，已暂时锁定。请稍后再试。",
+                        _ => "无法开启配对模式：" + mode.Error
+                    };
+                    TechMessageBox.Show(null, message, "配对请求", TechMessageKind.Warning);
+                    return;
+                }
+
+                var expiresAt = mode.ExpiresAt?.ToLocalTime().ToString("HH:mm") ?? "5 分钟后";
                 TechMessageBox.Show(
                     null,
-                    "当前没有待确认的配对请求。\n\n请在手机上点“配对”，随后这里会自动弹出 PIN。",
-                    "配对请求",
-                    TechMessageKind.Info);
+                    $"配对模式已开启，有效期至 {expiresAt}。\n\n" +
+                    "现在请在手机上点击“配对”，电脑收到请求后会自动显示 6 位 PIN。",
+                    "配对新设备",
+                    TechMessageKind.Success);
                 return;
             }
 

@@ -14,32 +14,47 @@ namespace BandKeyService;
 /// </summary>
 public sealed class LanListener : IAsyncDisposable
 {
-    public const int TcpPort = 47321;
-    public const int UdpPort = 47322;
+    public const int DefaultTcpPort = 47321;
+    public const int DefaultUdpPort = 47322;
 
     private static readonly Encoding Utf8 = new UTF8Encoding(false);
 
     private readonly RouterContext _router;
+    private readonly int _tcpPort;
+    private readonly int _udpPort;
     private readonly CancellationTokenSource _cts = new();
+    private readonly SemaphoreSlim _connectionSlots = new(
+        NetworkGuard.MaxLanConnections,
+        NetworkGuard.MaxLanConnections);
     private TcpListener? _tcp;
     private UdpClient? _udp;
     private Task? _tcpLoop;
     private Task? _udpLoop;
 
-    public LanListener(RouterContext router) => _router = router;
+    public LanListener(
+        RouterContext router,
+        int tcpPort = DefaultTcpPort,
+        int udpPort = DefaultUdpPort)
+    {
+        _router = router;
+        _tcpPort = tcpPort;
+        _udpPort = udpPort;
+    }
 
     public bool TcpListening { get; private set; }
     public bool UdpListening { get; private set; }
+    public int TcpPort => _tcpPort;
+    public int UdpPort => _udpPort;
 
     public void Start()
     {
         try
         {
-            _tcp = new TcpListener(IPAddress.Any, TcpPort);
+            _tcp = new TcpListener(IPAddress.Any, _tcpPort);
             _tcp.Start();
             TcpListening = true;
             _tcpLoop = Task.Run(() => RunTcpAsync(_cts.Token));
-            ServiceLog.Write($"[lan] TCP listening on {TcpPort}");
+            ServiceLog.Write($"[lan] TCP listening on {_tcpPort}");
         }
         catch (Exception ex)
         {
@@ -48,10 +63,10 @@ public sealed class LanListener : IAsyncDisposable
 
         try
         {
-            _udp = new UdpClient(new IPEndPoint(IPAddress.Any, UdpPort));
+            _udp = new UdpClient(new IPEndPoint(IPAddress.Any, _udpPort));
             UdpListening = true;
             _udpLoop = Task.Run(() => RunUdpAsync(_cts.Token));
-            ServiceLog.Write($"[lan] UDP discovery listening on {UdpPort}");
+            ServiceLog.Write($"[lan] UDP discovery listening on {_udpPort}");
         }
         catch (Exception ex)
         {
@@ -64,12 +79,26 @@ public sealed class LanListener : IAsyncDisposable
         while (!ct.IsCancellationRequested && _tcp is not null)
         {
             TcpClient? client = null;
+            var slotHeld = false;
             try
             {
+                await _connectionSlots.WaitAsync(ct).ConfigureAwait(false);
+                slotHeld = true;
                 client = await _tcp.AcceptTcpClientAsync(ct).ConfigureAwait(false);
                 var connected = client;
                 client = null;
-                _ = Task.Run(() => HandleTcpClientAsync(connected, ct), ct);
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await HandleTcpClientAsync(connected, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        _connectionSlots.Release();
+                    }
+                }, CancellationToken.None);
+                slotHeld = false;
             }
             catch (OperationCanceledException)
             {
@@ -90,6 +119,10 @@ public sealed class LanListener : IAsyncDisposable
             finally
             {
                 client?.Dispose();
+                if (slotHeld)
+                {
+                    _connectionSlots.Release();
+                }
             }
         }
     }
@@ -110,21 +143,33 @@ public sealed class LanListener : IAsyncDisposable
                 using var stream = client.GetStream();
                 using var reader = new StreamReader(stream, Utf8, false, 4096, leaveOpen: true);
                 using var writer = new StreamWriter(stream, Utf8, 4096, leaveOpen: true) { AutoFlush = true };
+                var lineReader = new BoundedLineReader(reader, NetworkGuard.MaxProtocolChars);
+                var sourceKey = remote.Address.ToString();
 
                 while (!ct.IsCancellationRequested)
                 {
-                    var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                    string? line;
+                    try
+                    {
+                        line = await NetworkGuard.ReadLineWithIdleTimeoutAsync(lineReader, ct)
+                            .ConfigureAwait(false);
+                    }
+                    catch (InvalidDataException)
+                    {
+                        break;
+                    }
+
                     if (line is null)
                     {
                         break;
                     }
 
-                    if (line.Length is 0 or > 16384)
+                    if (string.IsNullOrWhiteSpace(line))
                     {
-                        break;
+                        continue;
                     }
 
-                    var reply = MessageRouter.Handle(line, _router);
+                    var reply = MessageRouter.Handle(line, _router, sourceKey);
                     await writer.WriteLineAsync(reply).ConfigureAwait(false);
                 }
             }
@@ -162,7 +207,7 @@ public sealed class LanListener : IAsyncDisposable
                 {
                     @event = "BANDKEY_PC",
                     name = Environment.MachineName,
-                    port = TcpPort,
+                    port = _tcpPort,
                     addresses = GetLocalIPv4Addresses()
                 });
                 var bytes = Utf8.GetBytes(payload);

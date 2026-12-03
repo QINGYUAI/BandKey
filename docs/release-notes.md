@@ -1,7 +1,21 @@
 # 版本记录
 
-当前最新版本为 `1.8.7`。下载地址：
+当前最新版本为 `1.8.8`。下载地址：
 [GitHub Releases](https://github.com/QINGYUAI/BandKey/releases/latest)。
+
+## 1.8.8
+
+安全加固与发布链完整性。
+
+- 配对改为必须在电脑托盘显式开启 5 分钟窗口，并增加来源/全局限速、待确认请求
+  上限、跨请求失败冷却和内存 PIN 管理。
+- WebSocket、LAN TCP、托盘管道和 CP 管道增加有界消息读取；网络与托盘连接增加
+  并发上限，WebSocket/LAN 空闲连接自动关闭。
+- 服务启动时自动收紧 `C:\ProgramData\BandKey` ACL，并拒绝在共享目录上误改权限；
+  安装器在权限设置失败时中止。
+- Windows 更新增加下载后与启动前的 SHA-256 复核、Authenticode 验签和未签名阻止。
+- 新增 LAN 超长报文、配对窗口/限速、ACL 自愈和管道连接回归。
+- 版本升级至 `1.8.8 / versionCode 15`。
 
 ## 1.8.7
 

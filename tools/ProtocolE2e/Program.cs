@@ -47,6 +47,13 @@ static string SignRevoke(ECDsa key, string deviceId, string nonce)
 
 using var socket = new ClientWebSocket();
 await socket.ConnectAsync(new Uri("ws://127.0.0.1:23299/bandkey"), CancellationToken.None);
+using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:23299") };
+using (var openPairing = await http.PostAsync(
+           "/pairing/open",
+           new StringContent("{}", Encoding.UTF8, "application/json")))
+{
+    openPairing.EnsureSuccessStatusCode();
+}
 
 async Task<string> Pair(ECDsa key)
 {
@@ -78,7 +85,6 @@ using var secondKey = NewKey();
 var secondDeviceId = await Pair(secondKey);
 Assert(firstDeviceId == secondDeviceId, "same install rotates same device id");
 
-using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:23299") };
 var devicesAfterRotate = await http.GetFromJsonAsync<JsonElement>("/devices");
 Assert(devicesAfterRotate.GetArrayLength() == 1, "rotation keeps one authorization record");
 var record = devicesAfterRotate[0];

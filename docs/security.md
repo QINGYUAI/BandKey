@@ -38,8 +38,12 @@ Credential Provider（LogonUI）
 
 ## 配对安全
 
-- 电脑生成 6 位 PIN，只在托盘显示，不通过手机网络回传。
-- PIN 有效期 5 分钟，同一配对请求连续输错 5 次会锁定。
+- 配对默认关闭，必须由当前桌面用户在托盘显式开启 5 分钟配对窗口。
+- 电脑生成 6 位 PIN，只在托盘显示，不通过手机网络回传，也不写入磁盘。
+- PIN 有效期不超过配对窗口，同一配对请求连续输错 5 次会失效；跨请求累计失败会
+  触发全局冷却。
+- 配对请求按来源和全局速率限速，并限制同时待确认的请求数量；被拒绝的请求不会
+  消耗 PIN 或授权记录。
 - 手机生成 ECDSA P-256 密钥对，向电脑提交公钥；私钥不离开手机。
 - 手机同时提交持久化的 `installId`，电脑端据此把同一安装实例的重复配对轮换为同一条授权记录，而不是无限追加。
 - 配对成功后，电脑只信任该设备公钥对应的签名。
@@ -80,8 +84,13 @@ Windows 或域策略拒绝该密码后，服务会标记 `credentialRejected` �
 - `BandKeyPipe` 只允许 SYSTEM，供服务与 LogonUI 中的 CP 通信。
 - `BandKeyTrayPipe` 校验客户端身份必须匹配当前控制台登录用户。
 - 正式服务只保留 `GET /health` 存活检查；旧管理端点仅在 `--dev` 模式开启。
-- 安装器将 `C:\ProgramData\BandKey` 和 `outcomes` 的继承权限移除，只授权
-  SYSTEM 与管理员。
+- 安装器在安装完成前将 `C:\ProgramData\BandKey` 和 `outcomes` 的继承权限移除，
+  只授权 SYSTEM 与管理员；任何 `icacls` 失败都会中止安装。
+- 服务每次启动都会复核数据目录 ACL，并清理旧版遗留的配对 PIN 展示文件。自动
+  收紧只允许 `BandKey` 专用目录或 `%TEMP%\bandkey_*` 开发目录，拒绝在共享目录
+  上递归修改权限。
+- WebSocket、LAN TCP、托盘管道和 CP 管道均使用有界消息读取；WebSocket/LAN/托盘
+  另有连接上限，WebSocket/LAN 空闲连接会在 5 分钟后关闭。
 
 管理员和 SYSTEM 本身拥有较高权限，DPAPI `LocalMachine` 不能防御已完全控制本机的
 管理员。它主要防止普通用户或其他进程直接读取凭据文件。
@@ -93,6 +102,16 @@ Windows 或域策略拒绝该密码后，服务会标记 `credentialRejected` �
 - 解锁消息中的设备 ID、时间戳、状态摘要可能在局域网中被观察。
 - 服务端对公网来源直接拒绝，并只对私有地址/回环地址提供 LAN 发现与解锁。
 - 防火墙规则只开放专用/域网络和本地子网，部署时不要把电脑网络设为“公用网络”。
+
+## 更新安全边界
+
+- Windows 更新包必须先通过官方 `SHA256SUMS.txt` 的 SHA-256 校验。
+- 下载完成后和启动安装器前都会再次校验哈希，并调用 Authenticode
+  `WinVerifyTrust` 验证签名链。
+- 未签名安装包默认阻止；只有设置了
+  `BANDKEY_ALLOW_UNSIGNED_UPDATES=1` 的本地开发构建可以临时绕过。
+- Authenticode 校验确认文件由受信任证书签名，但当前没有固定 BandKey 发布者证书
+  thumbprint；SHA-256 文件与安装包来自同一 GitHub Release，仍应保护仓库发布权限。
 
 ## NFC 安全边界
 

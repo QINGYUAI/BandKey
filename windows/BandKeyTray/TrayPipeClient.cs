@@ -83,6 +83,28 @@ internal static class TrayPipeClient
             pairingElement.GetRawText(), JsonOptions);
     }
 
+    public static async Task<PairingModeState> OpenPairingAsync()
+    {
+        var line = await SendRawAsync(
+            new { cmd = "OPEN_PAIRING" }, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        using var document = JsonDocument.Parse(line);
+        var root = document.RootElement;
+        var success = root.TryGetProperty("success", out var successElement)
+                      && successElement.ValueKind == JsonValueKind.True;
+        DateTimeOffset? expiresAt = null;
+        if (root.TryGetProperty("expiresAt", out var expiryElement)
+            && expiryElement.ValueKind == JsonValueKind.String
+            && DateTimeOffset.TryParse(expiryElement.GetString(), out var parsed))
+        {
+            expiresAt = parsed;
+        }
+
+        var error = root.TryGetProperty("error", out var errorElement)
+            ? errorElement.GetString() ?? ""
+            : "";
+        return new PairingModeState(success, expiresAt, error);
+    }
+
     public static async Task<List<DeviceInfo>> GetDevicesAsync()
     {
         var line = await SendRawAsync(

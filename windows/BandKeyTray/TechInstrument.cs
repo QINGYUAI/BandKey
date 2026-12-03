@@ -741,7 +741,7 @@ internal sealed class TechDeviceList : Control
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             TextRenderer.DrawText(
                 graphics,
-                "在手机上发起配对后，授权记录会出现在这里",
+                "先在托盘开启配对模式，再在手机上发起配对",
                 TechPalette.Body,
                 new Rectangle(0, HeaderHeight + 101, Width, 24),
                 TechPalette.Dim,

@@ -4302,8 +4302,11 @@ private fun NfcKeyDeleteOverlay(
 }
 
 private fun pairingError(raw: String): String = when {
+    raw.contains("pairing_closed") -> "请先在电脑托盘选择“配对新设备”，再回到手机重试"
+    raw.contains("pairing_rate_limited") -> "配对请求过于频繁，请稍等几分钟后重试"
+    raw.contains("pairing_busy") -> "电脑已有其他配对请求，请在托盘重新开启配对模式"
     raw.contains("wrong_pin") -> "PIN 不正确，请核对电脑托盘中的 6 位数字"
-    raw.contains("pairing_locked") -> "PIN 错误次数过多，本次配对已锁定，请重新发起配对"
+    raw.contains("pairing_locked") -> "配对错误次数过多，已暂时锁定，请稍后重试"
     raw.contains("pairing_expired") -> "PIN 已过期，请重新发送配对请求"
     raw.contains("unknown_pairing") -> "配对已失效，请重新发起配对"
     raw.isBlank() -> "配对失败，请检查电脑端服务状态"

@@ -24,8 +24,8 @@ NFC 卡发起解锁请求，由 Windows 凭据提供程序完成锁屏登录。
 PowerShell 校验示例：
 
 ```powershell
-Get-FileHash .\BandKey-1.8.7-windows-x64.exe -Algorithm SHA256
-Get-FileHash .\BandKey-1.8.7-android.apk -Algorithm SHA256
+Get-FileHash .\BandKey-1.8.8-windows-x64.exe -Algorithm SHA256
+Get-FileHash .\BandKey-1.8.8-android.apk -Algorithm SHA256
 ```
 
 将结果与 `SHA256SUMS.txt` 中的值比较。不要使用来源不明或被重新打包的安装包。
@@ -70,14 +70,15 @@ Get-Service BandKeyService
 ## 6. 配对手机与电脑
 
 1. 确认电脑托盘正在运行，Windows 服务状态为“运行中”。
-2. 在手机 App 中点击“配对”，选择蓝牙或 WiFi/LAN。
-3. 电脑托盘会弹出 6 位配对 PIN。手机输入该 PIN。
+2. 在电脑托盘菜单或控制中心点击“配对新设备”，开启 5 分钟配对模式。
+3. 在手机 App 中点击“配对”，选择蓝牙或 WiFi/LAN，并输入电脑托盘显示的 6 位 PIN。
 4. 配对成功后，手机会保存 `deviceId`、公钥和私钥；电脑会保存已授权设备。
 
 规则：
 
-- PIN 有效期为 5 分钟。
-- 同一配对请求连续输错 5 次会锁定，需要重新发起。
+- 配对模式有效期为 5 分钟；未开启时手机端会收到 `pairing_closed`。
+- PIN 有效期为 5 分钟，同一配对请求连续输错 5 次会锁定。
+- 服务和托盘会对配对来源限速；短时间请求过多时等待几分钟后重试。
 - PIN 只在电脑托盘显示，不会回传给手机。
 - 已配对设备可在电脑托盘或手机端解除；解除后该设备不能再解锁。
 

@@ -5,6 +5,8 @@ public sealed record CommandLineOptions(
     string Urls,
     string? PairPin,
     bool DevMode,
+    int LanTcpPort,
+    int LanUdpPort,
     string? PipeSuffix = null);
 
 public static class CommandLine
@@ -16,6 +18,8 @@ public static class CommandLine
         string? pairPin = null;
         string? pipeSuffix = null;
         var devMode = false;
+        var lanTcpPort = LanListener.DefaultTcpPort;
+        var lanUdpPort = LanListener.DefaultUdpPort;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -33,6 +37,12 @@ public static class CommandLine
                 case "--pipe-suffix" when i + 1 < args.Length:
                     pipeSuffix = args[++i];
                     break;
+                case "--lan-tcp-port" when i + 1 < args.Length:
+                    lanTcpPort = ParsePort(args[++i], "--lan-tcp-port");
+                    break;
+                case "--lan-udp-port" when i + 1 < args.Length:
+                    lanUdpPort = ParsePort(args[++i], "--lan-udp-port");
+                    break;
                 case "--dev":
                     devMode = true;
                     break;
@@ -44,6 +54,20 @@ public static class CommandLine
             "BandKey",
             "devices.json");
 
-        return new CommandLineOptions(config, urls, pairPin, devMode, pipeSuffix);
+        return new CommandLineOptions(
+            config,
+            urls,
+            pairPin,
+            devMode,
+            lanTcpPort,
+            lanUdpPort,
+            pipeSuffix);
+    }
+
+    private static int ParsePort(string value, string option)
+    {
+        return int.TryParse(value, out var port) && port is > 0 and <= 65535
+            ? port
+            : throw new ArgumentException($"{option} 端口无效：{value}");
     }
 }

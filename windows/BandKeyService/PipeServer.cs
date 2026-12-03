@@ -33,6 +33,9 @@ public sealed class PipeServer : IAsyncDisposable
     private readonly string _legacyPipeName;
     private readonly CancellationTokenSource _cts = new();
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _trayConnectionSlots = new(
+        NetworkGuard.MaxTrayConnections,
+        NetworkGuard.MaxTrayConnections);
     private readonly List<NamedPipeServerStream> _legacyClients = new();
     private CpConnection? _cpConnection;
     private Task? _cpLoop;
@@ -151,12 +154,27 @@ public sealed class PipeServer : IAsyncDisposable
 
                 using var reader = new StreamReader(pipe, Utf8, detectEncodingFromByteOrderMarks: false,
                     bufferSize: 1024, leaveOpen: true);
+                var lineReader = new BoundedLineReader(reader, NetworkGuard.MaxProtocolChars);
                 while (!ct.IsCancellationRequested)
                 {
-                    var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                    string? line;
+                    try
+                    {
+                        line = await lineReader.ReadLineAsync(ct).ConfigureAwait(false);
+                    }
+                    catch (InvalidDataException)
+                    {
+                        break;
+                    }
+
                     if (line is null)
                     {
                         break;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(line))
+                    {
+                        continue;
                     }
 
                     HandleCpLine(line.Trim());
@@ -368,13 +386,27 @@ public sealed class PipeServer : IAsyncDisposable
         while (!ct.IsCancellationRequested)
         {
             NamedPipeServerStream? pipe = null;
+            var slotHeld = false;
             try
             {
+                await _trayConnectionSlots.WaitAsync(ct).ConfigureAwait(false);
+                slotHeld = true;
                 pipe = CreateTrayPipe();
                 await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
                 var connected = pipe;
                 pipe = null;
-                _ = Task.Run(() => HandleTrayConnectionAsync(connected, ct), ct);
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await HandleTrayConnectionAsync(connected, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        _trayConnectionSlots.Release();
+                    }
+                }, CancellationToken.None);
+                slotHeld = false;
             }
             catch (OperationCanceledException)
             {
@@ -395,6 +427,10 @@ public sealed class PipeServer : IAsyncDisposable
             finally
             {
                 pipe?.Dispose();
+                if (slotHeld)
+                {
+                    _trayConnectionSlots.Release();
+                }
             }
         }
     }
@@ -406,8 +442,19 @@ public sealed class PipeServer : IAsyncDisposable
             using var reader = new StreamReader(pipe, Utf8, false, 4096, leaveOpen: true);
             using var writer = new StreamWriter(pipe, Utf8, 4096, leaveOpen: true) { AutoFlush = true };
 
-            var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
-            if (line is null)
+            var lineReader = new BoundedLineReader(reader, NetworkGuard.MaxProtocolChars);
+            string? line;
+            try
+            {
+                line = await NetworkGuard.ReadLineWithIdleTimeoutAsync(lineReader, ct)
+                    .ConfigureAwait(false);
+            }
+            catch (InvalidDataException)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(line))
             {
                 return;
             }
@@ -460,6 +507,30 @@ public sealed class PipeServer : IAsyncDisposable
                     {
                         @event = "PAIRING",
                         pairing = _pairing.Current()
+                    }).ConfigureAwait(false);
+                    break;
+
+                case "OPEN_PAIRING":
+                {
+                    var result = _pairing.OpenWindow();
+                    await WriteTrayJsonAsync(writer, new
+                    {
+                        @event = "PAIRING_MODE",
+                        success = result.Ok,
+                        expiresAt = result.ExpiresAt,
+                        error = result.Error
+                    }).ConfigureAwait(false);
+                    break;
+                }
+
+                case "CLOSE_PAIRING":
+                    _pairing.CloseWindow();
+                    await WriteTrayJsonAsync(writer, new
+                    {
+                        @event = "PAIRING_MODE",
+                        success = true,
+                        expiresAt = (DateTimeOffset?)null,
+                        error = ""
                     }).ConfigureAwait(false);
                     break;
 
@@ -604,8 +675,8 @@ public sealed class PipeServer : IAsyncDisposable
             isLocked = IsCredentialProviderConnected,
             lanTcpListening = _lan?.TcpListening ?? false,
             lanUdpListening = _lan?.UdpListening ?? false,
-            lanTcpPort = LanListener.TcpPort,
-            lanUdpPort = LanListener.UdpPort,
+            lanTcpPort = _lan?.TcpPort ?? LanListener.DefaultTcpPort,
+            lanUdpPort = _lan?.UdpPort ?? LanListener.DefaultUdpPort,
             lastUnlockMethod = recent.LastUnlockMethod,
             nfcKeyHint = recent.NfcKeyHint,
             nfcLastUsedAt = recent.NfcLastUsedAt,
