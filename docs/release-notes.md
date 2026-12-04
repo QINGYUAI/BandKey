@@ -1,7 +1,17 @@
 # 版本记录
 
-当前最新版本为 `1.8.8`。下载地址：
+当前最新版本为 `1.8.9`。下载地址：
 [GitHub Releases](https://github.com/QINGYUAI/BandKey/releases/latest)。
+
+## 1.8.9
+
+Windows 测试发布签名策略调整。
+
+- 暂时允许未签名 Windows 安装包通过应用内更新，保留 SHA-256 下载校验及启动前
+  复核。
+- Authenticode 仍会检查签名状态并阻止签名损坏或证书链无效的文件。
+- 设置 `BANDKEY_REQUIRE_SIGNED_UPDATES=1` 可恢复强制签名校验。
+- 版本升级至 `1.8.9 / versionCode 16`。
 
 ## 1.8.8
 

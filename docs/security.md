@@ -107,11 +107,10 @@ Windows 或域策略拒绝该密码后，服务会标记 `credentialRejected` �
 
 - Windows 更新包必须先通过官方 `SHA256SUMS.txt` 的 SHA-256 校验。
 - 下载完成后和启动安装器前都会再次校验哈希，并调用 Authenticode
-  `WinVerifyTrust` 验证签名链。
-- 未签名安装包默认阻止；只有设置了
-  `BANDKEY_ALLOW_UNSIGNED_UPDATES=1` 的本地开发构建可以临时绕过。
-- Authenticode 校验确认文件由受信任证书签名，但当前没有固定 BandKey 发布者证书
-  thumbprint；SHA-256 文件与安装包来自同一 GitHub Release，仍应保护仓库发布权限。
+  `WinVerifyTrust` 检查签名链。
+- 当前未配置发布者证书，未签名安装包默认允许启动；签名损坏或证书链无效时仍会
+  阻止。设置 `BANDKEY_REQUIRE_SIGNED_UPDATES=1` 可恢复强制验签。
+- SHA-256 文件与安装包来自同一 GitHub Release，因此必须保护仓库发布权限。
 
 ## NFC 安全边界
 

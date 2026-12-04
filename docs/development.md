@@ -82,10 +82,10 @@ New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 
 ### Windows 代码签名
 
-正式发布必须使用受信任的 Authenticode 代码签名证书。证书应导入当前用户或本机的
-“个人”证书存储，并确保私钥可被构建账户使用。`build-release.ps1` 会通过 Windows
-SDK 的 `signtool.exe` 依次签名服务、托盘、凭据提供程序和最终安装包，再执行
-`signtool verify /pa`。
+获得代码签名证书后，正式发布应使用受信任的 Authenticode 签名。证书应导入当前
+用户或本机的“个人”证书存储，并确保私钥可被构建账户使用。`build-release.ps1`
+会通过 Windows SDK 的 `signtool.exe` 依次签名服务、托盘、凭据提供程序和最终安装包，
+再执行 `signtool verify /pa`。
 
 ```powershell
 $env:BANDKEY_SIGN_CERT_THUMBPRINT = "证书 SHA-1 thumbprint"
@@ -98,14 +98,14 @@ $env:BANDKEY_SIGN_CERT_THUMBPRINT = "证书 SHA-1 thumbprint"
 .\build-release.ps1 -CertificateThumbprint 0123456789ABCDEF0123456789ABCDEF01234567
 ```
 
-仅在本机验证 Windows 构建、且不会通过应用内更新分发时，可使用：
+当前没有代码签名证书，Windows 发布使用：
 
 ```powershell
-.\build-release.ps1 -SkipAndroid -AllowUnsignedWindows
+.\build-release.ps1 -AllowUnsignedWindows
 ```
 
-该开关不会改变客户端默认安全策略。应用内更新仍会拒绝未签名安装包，除非测试进程
-显式设置 `BANDKEY_ALLOW_UNSIGNED_UPDATES=1`。
+客户端当前默认允许未签名安装包，但仍会阻止签名损坏或证书链无效的文件。需要恢复
+强制验签时，设置 `BANDKEY_REQUIRE_SIGNED_UPDATES=1`。
 
 ## Android 构建
 
@@ -214,8 +214,8 @@ BLE 需要 Windows 10 1809+ 和支持 Peripheral 角色的适配器。同一适�
 | `windows\BandKeyTray\BandKeyTray.csproj` | `<Version>x.y.z</Version>` |
 | `android\app\build.gradle.kts` | `bandKeyVersionName` 和 `versionCode` |
 
-`versionCode` 必须单调递增，不能重复使用已发布的值。当前版本为 `1.8.8` /
-`versionCode 15`。
+`versionCode` 必须单调递增，不能重复使用已发布的值。当前版本为 `1.8.9` /
+`versionCode 16`。
 
 ## 统一打包
 
@@ -239,9 +239,9 @@ BLE 需要 Windows 10 1809+ 和支持 Peripheral 角色的适配器。同一适�
 
 ```text
 dist/
-├── 1.8.8/
-│   ├── BandKey-1.8.8-windows-x64.exe
-│   ├── BandKey-1.8.8-android.apk
+├── 1.8.9/
+│   ├── BandKey-1.8.9-windows-x64.exe
+│   ├── BandKey-1.8.9-android.apk
 │   └── SHA256SUMS.txt
 └── latest/
     ├── BandKey-Setup.exe

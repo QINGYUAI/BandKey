@@ -191,23 +191,21 @@ CP 断开后服务端保留 8 秒宽限期补收结果；超过 120 秒会收敛
 
 ## 软件更新
 
-### 提示“安装包未签名”或 Authenticode 验证失败
+### 提示 Authenticode 验证失败
 
-Windows 更新器默认只启动带有效 Authenticode 签名的安装包。旧版未签名安装包会被
-阻止，这是预期行为。
+Windows 更新器当前默认允许未签名安装包，但仍会阻止签名损坏或证书链无效的文件。
 
 - 从官方 Release 重新下载并确认 `SHA256SUMS.txt` 一致。
-- 不要通过修改系统环境变量绕过正式更新。
-- 仅在本机测试未签名开发构建时，可为当前进程设置
-  `BANDKEY_ALLOW_UNSIGNED_UPDATES=1`。
+- 如果设置了 `BANDKEY_REQUIRE_SIGNED_UPDATES=1`，未签名安装包会被阻止；删除该
+  环境变量或改为 `0` 后重试。
 - 如果手动替换过下载缓存中的安装包，删除
   `%LOCALAPPDATA%\BandKey\updates\<version>` 后重新下载。
 
 ### 打包时提示缺少代码签名证书
 
-正式 Windows 构建需要设置 `BANDKEY_SIGN_CERT_THUMBPRINT`，或向
-`build-release.ps1` 传入 `-CertificateThumbprint`。`-AllowUnsignedWindows` 只用于
-本机验证，生成的安装包不能被默认更新流程接受。
+当前 Windows 发布使用 `-AllowUnsignedWindows` 生成未签名安装包。获得受信任的
+代码签名证书后，应设置 `BANDKEY_SIGN_CERT_THUMBPRINT` 或传入
+`-CertificateThumbprint` 恢复签名流程。
 
 ## NFC
 

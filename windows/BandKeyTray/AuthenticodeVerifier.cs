@@ -6,7 +6,7 @@ namespace BandKeyTray;
 [SupportedOSPlatform("windows")]
 internal static class AuthenticodeVerifier
 {
-    public const string AllowUnsignedEnvironmentVariable = "BANDKEY_ALLOW_UNSIGNED_UPDATES";
+    public const string RequireSignedEnvironmentVariable = "BANDKEY_REQUIRE_SIGNED_UPDATES";
 
     private const uint TrustENoSignature = 0x800B0100;
     private const uint TrustEProviderUnknown = 0x800B0001;
@@ -67,11 +67,13 @@ internal static class AuthenticodeVerifier
         }
     }
 
-    public static bool UnsignedUpdatesAllowed =>
+    public static bool SignedUpdatesRequired =>
         string.Equals(
-            Environment.GetEnvironmentVariable(AllowUnsignedEnvironmentVariable),
+            Environment.GetEnvironmentVariable(RequireSignedEnvironmentVariable),
             "1",
             StringComparison.Ordinal);
+
+    public static bool UnsignedUpdatesAllowed => !SignedUpdatesRequired;
 
     public static void RequireTrustedSignature(string path, string context)
     {
@@ -85,7 +87,7 @@ internal static class AuthenticodeVerifier
         {
             TrayLog.Write(
                 $"{context}: unsigned installer accepted because " +
-                $"{AllowUnsignedEnvironmentVariable}=1");
+                $"{RequireSignedEnvironmentVariable} is not enabled");
             return;
         }
 

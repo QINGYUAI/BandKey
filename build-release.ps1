@@ -68,7 +68,7 @@ if (-not $iscc) {
 $signTool = $null
 if (-not $SkipWindows -and -not $AllowUnsignedWindows) {
     if (-not $CertificateThumbprint) {
-        throw 'Windows release requires Authenticode signing. Set BANDKEY_SIGN_CERT_THUMBPRINT or pass -CertificateThumbprint. Use -AllowUnsignedWindows only for local test builds.'
+        throw 'Windows release requires Authenticode signing. Set BANDKEY_SIGN_CERT_THUMBPRINT, pass -CertificateThumbprint, or use -AllowUnsignedWindows for an unsigned release.'
     }
 
     $signTool = Get-ChildItem `
@@ -171,7 +171,7 @@ if (-not $SkipAndroid) {
 }
 
 if (-not $SkipWindows -and $AllowUnsignedWindows) {
-    Write-Warning 'Windows artifacts are unsigned. Do not publish this build as an in-app update.'
+    Write-Warning 'Windows artifacts are unsigned. In-app updates rely on SHA-256 until Authenticode signing is restored.'
 }
 if (Test-Path -LiteralPath $setupSource) {
     Copy-Item -LiteralPath $setupSource -Destination (Join-Path $latestDir 'BandKey-Setup.exe') -Force

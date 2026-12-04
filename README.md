@@ -4,7 +4,7 @@
 Android 客户端、Windows 服务、Winlogon 凭据提供程序、BLE/局域网通道、托盘程序和
 安装脚本。
 
-> 当前版本：`1.8.8` · [下载最新版](https://github.com/QINGYUAI/BandKey/releases/latest) ·
+> 当前版本：`1.8.9` · [下载最新版](https://github.com/QINGYUAI/BandKey/releases/latest) ·
 > [快速开始](docs/getting-started.md) · [文档索引](docs/README.md)
 
 ## 功能
@@ -17,7 +17,7 @@ Android 客户端、Windows 服务、Winlogon 凭据提供程序、BLE/局域网
   前台；实际可用性受手机厂商策略影响。
 - **桌面小组件**：支持 Android/MIUI 不同尺寸的一键解锁、状态展示和 NFC 开关。
 - **应用内更新**：Windows 托盘和 Android 设置页均可检查 GitHub Stable Release。
-  Windows 安装包还要求有效的 Authenticode 数字签名，校验通过后才允许启动。
+  Windows 安装包当前允许未签名更新，但仍要求 SHA-256 校验一致。
 - **本机凭据保护**：Windows 密码由 DPAPI `LocalMachine` 加密，CP 不联网。
 - **科技风控制中心**：托盘、配对、设备和凭据窗口使用统一的“信任仪表”视觉。
 - **品牌化安装体验**：安装器使用深色安全仪表欢迎页、专属图标和中文安装说明。
@@ -170,9 +170,9 @@ python tools\security_regression_test.py
 .\build-release.ps1 -SkipWindows
 ```
 
-正式 Windows 构建必须通过 `BANDKEY_SIGN_CERT_THUMBPRINT` 或
-`-CertificateThumbprint` 指定代码签名证书。只在本机验证未签名构建时才使用
-`-AllowUnsignedWindows`；应用内更新默认仍会拒绝未签名安装包。
+当前未配置 Windows 代码签名证书，使用 `-AllowUnsignedWindows` 生成安装包。
+应用内更新默认接受未签名安装包，但仍会拒绝签名损坏或证书链无效的文件；设置
+`BANDKEY_REQUIRE_SIGNED_UPDATES=1` 可恢复强制验签。
 
 产物固定输出到：
 
@@ -205,8 +205,8 @@ dist\latest\BandKey.apk
 ## 版本状态
 
 - 协议版本：v2
-- Android：`1.8.8` / `versionCode 15`
-- Windows Service / Tray：`1.8.8`
+- Android：`1.8.9` / `versionCode 16`
+- Windows Service / Tray：`1.8.9`
 - 最新 Release：[v1.8.6](https://github.com/QINGYUAI/BandKey/releases/tag/v1.8.6)
 
 已知待完善：真实 Winlogon 全链路回归、证书登录、心跳与连接状态可视化、安装包体积
