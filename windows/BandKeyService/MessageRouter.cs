@@ -35,17 +35,29 @@ public static class MessageRouter
                         return Error("bad_request", "缺少 devicePublicKey");
                     }
 
+                    if (string.IsNullOrWhiteSpace(request.ClientNonce))
+                    {
+                        return Error(
+                            "pairing_upgrade_required",
+                            "手机端版本过旧，请升级后通过电脑身份指纹重新配对");
+                    }
+
                     var result = context.Pairing.StartPairing(
                         request.DeviceName ?? "",
                         request.DevicePublicKey,
                         request.InstallId,
-                        sourceKey);
+                        sourceKey,
+                        request.ClientNonce);
                     if (!result.Ok)
                     {
                         return Error(result.Error, PairingErrorMessage(result.Error));
                     }
 
-                    return Ok(MessageTypes.PairChallenge, new PairChallengeResponse(result.PairingId!));
+                    return Ok(MessageTypes.PairChallenge, new PairChallengeResponse(
+                        result.PairingId!,
+                        result.ServerPublicKey!,
+                        result.ServerFingerprint!,
+                        result.ServerSignature!));
                 }
 
                 case MessageTypes.PairConfirm:
@@ -64,7 +76,14 @@ public static class MessageRouter
 
                     var device = context.Store.Add(pair.DeviceName, pair.PublicKey, pair.InstallId);
                     context.AutoUnlock.NotifyBaseStateChanged();
-                    return Ok(MessageTypes.PairSuccess, new PairSuccessResponse(device.DeviceId, device.Name));
+                    var successSignature = context.Identity.Sign(
+                        PairingProtocol.CreateSuccessTranscript(
+                            request.PairingId.Trim(),
+                            pair.ClientNonce,
+                            device.DeviceId));
+                    return Ok(
+                        MessageTypes.PairSuccess,
+                        new PairSuccessResponse(device.DeviceId, device.Name, successSignature));
                 }
 
                 case MessageTypes.DeviceRevoke:
@@ -209,13 +228,19 @@ public static class MessageRouter
         {
             return Error("bad_key", "公钥格式无效");
         }
+        catch (FormatException)
+        {
+            return Error("bad_key", "公钥编码格式无效");
+        }
         catch (ArgumentException ex)
         {
-            return Error("bad_request", ex.Message);
+            ServiceLog.Write($"[router] bad request: {ex.Message}");
+            return Error("bad_request", "请求参数无效");
         }
         catch (Exception ex)
         {
-            return Error("internal", ex.Message);
+            ServiceLog.Write($"[router] internal error: {ex}");
+            return Error("internal", "服务处理请求时发生内部错误");
         }
     }
 
@@ -260,4 +285,5 @@ public sealed record RouterContext(
     CredentialStore Credentials,
     UnlockActivityState Activity,
     UnlockOutcomeStore Outcomes,
-    bool DevMode);
+    bool DevMode,
+    ServerIdentity Identity);

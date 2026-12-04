@@ -61,7 +61,9 @@ internal sealed class UpdateDialog : TechForm
 
         var kicker = new Label
         {
-            Text = "GITHUB RELEASE / SHA-256 + SIGNATURE",
+            Text = AuthenticodeVerifier.UnsignedUpdatesAllowed
+                ? "GITHUB RELEASE / SHA-256 / UNSIGNED TEST MODE"
+                : "GITHUB RELEASE / SHA-256 + PINNED SIGNATURE",
             AutoSize = true,
             Font = TechPalette.Caption,
             ForeColor = TechPalette.Mint,
@@ -96,7 +98,9 @@ internal sealed class UpdateDialog : TechForm
 
         var subtitle = new Label
         {
-            Text = "从官方仓库读取稳定版 Release，下载后校验完整性，启动前复核哈希与数字签名。",
+            Text = AuthenticodeVerifier.UnsignedUpdatesAllowed
+                ? "从官方仓库读取稳定版 Release；当前为未签名测试模式，启动前仍会复核哈希。"
+                : "从官方仓库读取稳定版 Release，下载后校验完整性，启动前复核哈希与数字签名。",
             AutoSize = false,
             Dock = DockStyle.Fill,
             Font = TechPalette.Body,
@@ -455,7 +459,11 @@ internal sealed class UpdateDialog : TechForm
             }
 
             SetBusy(false, "校验通过", TechPalette.Mint);
-            UpdateStatus("安装包已通过 SHA-256 与数字签名校验，可以开始安装。", TechPalette.Mint);
+            UpdateStatus(
+                AuthenticodeVerifier.UnsignedUpdatesAllowed
+                    ? "安装包已通过 SHA-256 校验；未签名测试模式已放行。"
+                    : "安装包已通过 SHA-256、数字签名与发布者指纹校验，可以开始安装。",
+                TechPalette.Mint);
             _downloadButton.Text = "安装更新";
             _downloadButton.Enabled = true;
             _lastInstaller = installer;
@@ -511,7 +519,7 @@ internal sealed class UpdateDialog : TechForm
         try
         {
             SetBusy(true, "正在复核安装包", TechPalette.Violet);
-            UpdateStatus("正在复核安装包哈希与数字签名…", TechPalette.Violet);
+            UpdateStatus("正在复核安装包哈希与签名状态…", TechPalette.Violet);
             await UpdateChecker.LaunchInstallerAsync(_lastInstaller);
             Close();
         }

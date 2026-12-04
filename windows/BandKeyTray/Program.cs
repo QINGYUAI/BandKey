@@ -142,7 +142,8 @@ internal static class Program
                 "我的手机",
                 "284196",
                 now,
-                now.AddMinutes(5))));
+                now.AddMinutes(5),
+                "A1B2-C3D4-E5F6-7890")));
             return true;
         }
 

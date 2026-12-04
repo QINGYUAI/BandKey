@@ -8,10 +8,12 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /**
  * 局域网备用通道：
@@ -115,7 +117,6 @@ class LanTransport(
     private fun discoverHost(): String {
         DatagramSocket().use { udp ->
             udp.broadcast = true
-            udp.soTimeout = discoveryTimeoutMs
             val message = "BANDKEY_DISCOVER".toByteArray(Charsets.UTF_8)
             val request = DatagramPacket(
                 message,
@@ -126,11 +127,47 @@ class LanTransport(
 
             try {
                 udp.send(request)
-                val buffer = ByteArray(2048)
-                val response = DatagramPacket(buffer, buffer.size)
-                udp.receive(response)
-                val source = response.address?.hostAddress
-                if (!source.isNullOrBlank()) {
+                val startedAt = System.nanoTime()
+                while (true) {
+                    val remainingMs = discoveryTimeoutMs -
+                        (System.nanoTime() - startedAt) / 1_000_000L
+                    if (remainingMs <= 0L) {
+                        break
+                    }
+                    udp.soTimeout = remainingMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
+                    val buffer = ByteArray(2048)
+                    val response = DatagramPacket(buffer, buffer.size)
+                    try {
+                        udp.receive(response)
+                    } catch (_: SocketTimeoutException) {
+                        break
+                    }
+
+                    val source = response.address?.hostAddress
+                    if (source.isNullOrBlank() || response.port != PC_UDP_PORT) {
+                        continue
+                    }
+
+                    val payload = String(response.data, 0, response.length, Charsets.UTF_8)
+                    val discovered = runCatching { JSONObject(payload) }.getOrNull()
+                        ?: continue
+                    if (discovered.optString("event") != "BANDKEY_PC" ||
+                        discovered.optInt("port", -1) != PC_TCP_PORT
+                    ) {
+                        continue
+                    }
+
+                    val addresses = discovered.optJSONArray("addresses")
+                    if (addresses != null && addresses.length() > 0) {
+                        val sourceMatches = (0 until addresses.length()).any {
+                            addresses.optString(it).trim() == source
+                        }
+                        if (!sourceMatches) {
+                            continue
+                        }
+                    }
+
                     return source
                 }
             } catch (e: Exception) {

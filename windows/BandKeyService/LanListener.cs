@@ -26,6 +26,8 @@ public sealed class LanListener : IAsyncDisposable
     private readonly SemaphoreSlim _connectionSlots = new(
         NetworkGuard.MaxLanConnections,
         NetworkGuard.MaxLanConnections);
+    private readonly PerSourceConnectionLimiter _sourceSlots = new(
+        NetworkGuard.MaxConnectionsPerSource);
     private TcpListener? _tcp;
     private UdpClient? _udp;
     private Task? _tcpLoop;
@@ -80,6 +82,8 @@ public sealed class LanListener : IAsyncDisposable
         {
             TcpClient? client = null;
             var slotHeld = false;
+            var sourceHeld = false;
+            string? sourceKey = null;
             try
             {
                 await _connectionSlots.WaitAsync(ct).ConfigureAwait(false);
@@ -87,6 +91,16 @@ public sealed class LanListener : IAsyncDisposable
                 client = await _tcp.AcceptTcpClientAsync(ct).ConfigureAwait(false);
                 var connected = client;
                 client = null;
+                sourceKey = NetworkAddressUtil.NormalizeSourceKey(
+                    (connected.Client.RemoteEndPoint as IPEndPoint)?.Address);
+                if (!_sourceSlots.TryAcquire(sourceKey))
+                {
+                    ServiceLog.Write($"[lan] too many connections from {sourceKey}");
+                    connected.Dispose();
+                    continue;
+                }
+
+                sourceHeld = true;
                 _ = Task.Run(async () =>
                 {
                     try
@@ -95,10 +109,12 @@ public sealed class LanListener : IAsyncDisposable
                     }
                     finally
                     {
+                        _sourceSlots.Release(sourceKey!);
                         _connectionSlots.Release();
                     }
                 }, CancellationToken.None);
                 slotHeld = false;
+                sourceHeld = false;
             }
             catch (OperationCanceledException)
             {
@@ -119,6 +135,10 @@ public sealed class LanListener : IAsyncDisposable
             finally
             {
                 client?.Dispose();
+                if (sourceHeld && sourceKey is not null)
+                {
+                    _sourceSlots.Release(sourceKey);
+                }
                 if (slotHeld)
                 {
                     _connectionSlots.Release();
@@ -170,7 +190,17 @@ public sealed class LanListener : IAsyncDisposable
                     }
 
                     var reply = MessageRouter.Handle(line, _router, sourceKey);
-                    await writer.WriteLineAsync(reply).ConfigureAwait(false);
+                    try
+                    {
+                        await writer.WriteLineAsync(reply)
+                            .WaitAsync(NetworkGuard.ResponseWriteTimeout, ct)
+                            .ConfigureAwait(false);
+                    }
+                    catch (TimeoutException)
+                    {
+                        ServiceLog.Write($"[lan] response write timed out: {sourceKey}");
+                        break;
+                    }
                 }
             }
         }

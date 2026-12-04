@@ -4,7 +4,7 @@
 ;   dotnet publish windows\BandKeyTray     -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
 ; 并用 CMake 编译 BandKeyCredentialProvider.dll
 
-#define AppVersion "1.8.9"
+#define AppVersion "1.9.0"
 #define RepositoryUrl "https://github.com/QINGYUAI/BandKey"
 #define DocsUrl "https://github.com/QINGYUAI/BandKey/tree/main/docs"
 #define ReleasesUrl "https://github.com/QINGYUAI/BandKey/releases/latest"
@@ -56,15 +56,14 @@ FinishedHeadingLabel=安装完成
 FinishedLabel=[name] 已安装到你的电脑。%n%n请重启电脑，让登录界面加载新的凭据组件。%n%n版本说明与软件更新可在托盘的「检查软件更新」中查看。
 
 [Files]
-Source: "..\windows\BandKeyService\bin\Release\net8.0\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
-Source: "..\windows\BandKeyTray\bin\Release\net8.0-windows10.0.19041.0\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "..\windows\BandKeyService\bin\Release\net10.0\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "..\windows\BandKeyTray\bin\Release\net10.0-windows10.0.19041.0\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 #ifexist "..\windows\BandKeyCredentialProvider\build\Release\BandKeyCredentialProvider.dll"
 Source: "..\windows\BandKeyCredentialProvider\build\Release\BandKeyCredentialProvider.dll"; DestDir: "{sys}"; Flags: restartreplace uninsrestartdelete
 #endif
 
 [Dirs]
 Name: "{commonappdata}\BandKey"
-Name: "{commonappdata}\BandKey\outcomes"
 
 [Registry]
 Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueName: "BandKeyTray"; ValueType: String; ValueData: """{app}\BandKeyTray.exe"""; Flags: uninsdeletevalue
@@ -94,6 +93,12 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Type: filesandordirs; Name: "{commonappdata}\BandKey"
 
 [Code]
+const
+  INVALID_FILE_ATTRIBUTES = $FFFFFFFF;
+
+function GetFileAttributesW(FileName: String): Cardinal;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
 function ServiceExists(): Boolean;
 var
   ResultCode: Integer;
@@ -105,12 +110,30 @@ procedure SecureDataDirectory;
 var
   ResultCode: Integer;
   DataDirectory: String;
+  Attributes: Cardinal;
 begin
   DataDirectory := ExpandConstant('{commonappdata}\BandKey');
   ForceDirectories(DataDirectory);
+  Attributes := GetFileAttributesW(DataDirectory);
+  if (Attributes = INVALID_FILE_ATTRIBUTES)
+     or ((Attributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then
+  begin
+    RaiseException('BandKey 数据目录是无效的重解析点。请检查并移除该目录后重新安装。');
+  end;
   if (not Exec(
         ExpandConstant('{sys}\icacls.exe'),
-        '"' + DataDirectory + '" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /T /Q',
+        '"' + DataDirectory + '" /setowner "*S-1-5-18" /Q',
+        '',
+        SW_HIDE,
+        ewWaitUntilTerminated,
+        ResultCode))
+     or (ResultCode <> 0) then
+  begin
+    RaiseException('无法设置 BandKey 数据目录所有者，安装已中止。请以系统管理员身份重新运行安装程序。');
+  end;
+  if (not Exec(
+        ExpandConstant('{sys}\icacls.exe'),
+        '"' + DataDirectory + '" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /Q',
         '',
         SW_HIDE,
         ewWaitUntilTerminated,

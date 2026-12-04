@@ -16,7 +16,7 @@ NFC/小组件系统分发。不要只根据手机页面上的一个状态反复�
       │   ├─ 否：检查配对记录、设备是否被删除、网络
       │   └─ 是
       └─ Windows 是否真正登录？
-          ├─ 否：检查 credential.dat、cp.log、CP 连接
+          ├─ 否：检查 credential.bundle、cp.log、CP 连接
           └─ 是：检查 unlock_status 回执是否超时
 ```
 
@@ -81,6 +81,18 @@ Restart-Service BandKeyService
 
 PIN 只在电脑托盘显示，不会回传手机。
 
+### 手机提示电脑身份指纹不一致或签名验证失败
+
+- 先确认手机和电脑连接的是同一台电脑，且电脑托盘显示的指纹与手机完全一致。
+- `pairing_fingerprint_invalid` 表示声明的 `serverFingerprint` 与
+  `serverPublicKey` 不匹配；不要继续输入 PIN。
+- `pairing_server_signature_invalid` 表示挑战或成功响应被篡改、损坏，或连接到了
+  不兼容的服务；关闭配对后重新发起。
+- `pairing_upgrade_required` 表示一端仍使用旧版配对协议。新配对要求手机和电脑端
+  都支持协议 v3；升级后重新开启托盘配对模式。
+- 指纹来自 `C:\ProgramData\BandKey\server-identity.dat`。不要手动删除该文件；
+  删除后电脑会被识别为新身份，后续配对指纹也会改变。
+
 ### PIN 输入错误或被锁定
 
 - PIN 有效期为 5 分钟。
@@ -115,7 +127,8 @@ PIN 只在电脑托盘显示，不会回传手机。
 - 把 Windows 当前网络设为“专用网络”；“公用网络”会被安装器的防火墙策略拒绝。
 - 检查防火墙是否允许本地子网访问 TCP `23234`、TCP `47321`、UDP `47322`。
 - 确认电脑 IP 没有变化；DHCP 换网后可在手机端重新扫描或更新地址。
-- WebSocket 地址格式为 `ws://<电脑IP>:23234/bandkey`。
+- 服务地址留空时，App 会通过 UDP `47322` 自动发现电脑；也可以手动填写
+  `ws://<电脑IP>:23234/bandkey`。
 
 ## 凭据和锁屏
 
@@ -146,7 +159,7 @@ PIN 只在电脑托盘显示，不会回传手机。
 
 ### 手机显示“参数错误”
 
-优先确认手机和电脑端版本一致（至少都支持协议 v2），然后检查：
+优先确认手机和电脑端版本一致（解锁至少支持协议 v2，新配对要求 v3），然后检查：
 
 - 手机是否发送了完整的 `deviceId`、`nonce`、`timestamp` 和签名。
 - 服务是否返回 `bad_request`、`bad_json` 或 `unknown_type`。
@@ -193,19 +206,20 @@ CP 断开后服务端保留 8 秒宽限期补收结果；超过 120 秒会收敛
 
 ### 提示 Authenticode 验证失败
 
-Windows 更新器当前默认允许未签名安装包，但仍会阻止签名损坏或证书链无效的文件。
+Windows 更新器默认要求安装包具有有效 Authenticode 签名，且发布者证书指纹与
+当前版本固定值一致。
 
 - 从官方 Release 重新下载并确认 `SHA256SUMS.txt` 一致。
-- 如果设置了 `BANDKEY_REQUIRE_SIGNED_UPDATES=1`，未签名安装包会被阻止；删除该
-  环境变量或改为 `0` 后重试。
+- 未签名安装包会被阻止；如仅在隔离测试环境使用未签名包，可显式设置
+  `BANDKEY_ALLOW_UNSIGNED_UPDATES=1`，正式环境不要设置该变量。
 - 如果手动替换过下载缓存中的安装包，删除
   `%LOCALAPPDATA%\BandKey\updates\<version>` 后重新下载。
 
 ### 打包时提示缺少代码签名证书
 
-当前 Windows 发布使用 `-AllowUnsignedWindows` 生成未签名安装包。获得受信任的
-代码签名证书后，应设置 `BANDKEY_SIGN_CERT_THUMBPRINT` 或传入
-`-CertificateThumbprint` 恢复签名流程。
+`-AllowUnsignedWindows` 只用于本地测试，不应生成正式发布资产。正式构建应设置
+`BANDKEY_SIGN_CERT_THUMBPRINT` 或传入 `-CertificateThumbprint`，完成签名与
+`signtool verify /pa` 复核后再上传。
 
 ## NFC
 

@@ -20,6 +20,10 @@ catch (Exception ex)
     throw;
 }
 
+using var serverIdentity = ServerIdentity.LoadOrCreate(dataDir);
+DataDirectorySecurity.EnsureProtected(dataDir, options.DevMode);
+ServiceLog.Write($"[security] server identity fingerprint: {serverIdentity.Fingerprint}");
+
 var store = new DeviceStore(options.ConfigFile);
 store.Load();
 
@@ -33,7 +37,7 @@ catch
     // 旧版展示文件清理失败不影响启动
 }
 
-var pairing = new PairingManager(options.PairPin);
+var pairing = new PairingManager(options.PairPin, serverIdentity);
 var verifier = new UnlockVerifier(store);
 var credentials = new CredentialStore(dataDir);
 var autoUnlock = new AutoUnlockState(() =>
@@ -52,7 +56,8 @@ var router = new RouterContext(
     credentials,
     activity,
     outcomes,
-    options.DevMode);
+    options.DevMode,
+    serverIdentity);
 pipes.SetRpcHandler(text => MessageRouter.Handle(text, router, "tray"));
 var lan = new LanListener(router, options.LanTcpPort, options.LanUdpPort);
 pipes.SetLanListener(lan);
@@ -95,6 +100,8 @@ app.MapGet("/health", () => Results.Text("ok"));
 using var webSocketSlots = new SemaphoreSlim(
     NetworkGuard.MaxWebSocketConnections,
     NetworkGuard.MaxWebSocketConnections);
+var webSocketSourceSlots = new PerSourceConnectionLimiter(
+    NetworkGuard.MaxConnectionsPerSource);
 
 // 生产环境不暴露 HTTP 管理接口；开发模式保留，便于本地回归测试。
 if (options.DevMode)
@@ -125,11 +132,19 @@ app.Map("/bandkey", async context =>
         return;
     }
 
+    var sourceKey = NetworkAddressUtil.NormalizeSourceKey(context.Connection.RemoteIpAddress);
+    if (!webSocketSourceSlots.TryAcquire(sourceKey))
+    {
+        webSocketSlots.Release();
+        context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        await context.Response.WriteAsync("too many connections from this source");
+        return;
+    }
+
     try
     {
         using var ws = await context.WebSockets.AcceptWebSocketAsync();
         var buffer = new byte[8192];
-        var sourceKey = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
         while (ws.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
         {
@@ -193,11 +208,14 @@ app.Map("/bandkey", async context =>
             var text = Encoding.UTF8.GetString(ms.ToArray());
             var reply = MessageRouter.Handle(text, router, sourceKey);
             var bytes = Encoding.UTF8.GetBytes(reply);
+            using var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(
+                context.RequestAborted);
+            sendTimeout.CancelAfter(NetworkGuard.ResponseWriteTimeout);
             await ws.SendAsync(
                 new ArraySegment<byte>(bytes),
                 WebSocketMessageType.Text,
                 true,
-                context.RequestAborted);
+                sendTimeout.Token);
         }
     }
     catch (OperationCanceledException)
@@ -206,6 +224,7 @@ app.Map("/bandkey", async context =>
     }
     finally
     {
+        webSocketSourceSlots.Release(sourceKey);
         webSocketSlots.Release();
     }
 });

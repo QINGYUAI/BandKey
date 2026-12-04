@@ -6,7 +6,7 @@
 
 | 工具 | 版本/用途 |
 | --- | --- |
-| .NET SDK | 8.0，构建 Windows 服务和托盘 |
+| .NET SDK | 10.0，构建 Windows 服务和托盘 |
 | Visual Studio 2022 Build Tools | MSVC v143、Windows 11 SDK 22621、CMake，构建 CP |
 | Inno Setup | 6.x，生成 Windows 安装包 |
 | Windows SDK signtool | 对发布二进制和安装包做 Authenticode 签名 |
@@ -40,11 +40,15 @@ dist/                               本地构建产物，Git 忽略
 
 ## Windows 开发构建
 
-发布脚本默认查找 `$env:USERPROFILE\.dotnet\dotnet.exe`。如果你的 .NET SDK 在
+GitHub Actions 会执行 Windows 服务/托盘/CP 构建、安全回归和 Android
+`compileDebugKotlin` + `lintDebug`；本地提交前仍建议运行下文的完整 E2E。
+
+发布脚本默认查找 `$env:USERPROFILE\.dotnet10\dotnet.exe`，并兼容旧版
+`$env:USERPROFILE\.dotnet\dotnet.exe` 作为回退。如果你的 .NET 10 SDK 在
 其他位置，请先确认脚本所需路径，或调整 `build-release.ps1` 中的 `$dotnet`。
 
 ```powershell
-$dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
+$dotnet = "$env:USERPROFILE\.dotnet10\dotnet.exe"
 
 & $dotnet build windows\BandKeyService\BandKeyService.csproj -c Release
 & $dotnet build windows\BandKeyTray\BandKeyTray.csproj -c Release
@@ -68,7 +72,7 @@ regsvr32 windows\BandKeyCredentialProvider\build\Release\BandKeyCredentialProvid
 开发模式服务不会注册旧版 `BandKeyUnlock` 管道，避免与已安装服务冲突：
 
 ```powershell
-$dll = "windows\BandKeyService\bin\Release\net8.0\BandKeyService.dll"
+$dll = "windows\BandKeyService\bin\Release\net10.0\BandKeyService.dll"
 $runDir = Join-Path $env:TEMP 'bandkey_dev'
 New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 & $dotnet $dll --urls http://127.0.0.1:23234 `
@@ -98,14 +102,15 @@ $env:BANDKEY_SIGN_CERT_THUMBPRINT = "证书 SHA-1 thumbprint"
 .\build-release.ps1 -CertificateThumbprint 0123456789ABCDEF0123456789ABCDEF01234567
 ```
 
-当前没有代码签名证书，Windows 发布使用：
+没有代码签名证书时，可在隔离测试环境生成未签名包：
 
 ```powershell
 .\build-release.ps1 -AllowUnsignedWindows
 ```
 
-客户端当前默认允许未签名安装包，但仍会阻止签名损坏或证书链无效的文件。需要恢复
-强制验签时，设置 `BANDKEY_REQUIRE_SIGNED_UPDATES=1`。
+客户端默认要求 Authenticode 验签，并固定发布者证书 SHA-256 指纹。仅在隔离测试
+环境需要临时放行完全未签名的安装包时，设置
+`BANDKEY_ALLOW_UNSIGNED_UPDATES=1`；该开关不得用于正式发布。
 
 ## Android 构建
 
@@ -194,7 +199,8 @@ BLE 自检：
 powershell -ExecutionPolicy Bypass -File tools\pipe_management_test.ps1
 ```
 
-安全加固回归（配对窗口、限速、消息上限、时间戳、数据目录边界、设备库恢复）：
+安全加固回归（电脑身份签名/指纹、配对窗口、限速、消息上限、时间戳、数据目录边界、
+设备库恢复、凭据包 fail-closed）：
 
 ```powershell
 python tools\security_regression_test.py
@@ -214,8 +220,8 @@ BLE 需要 Windows 10 1809+ 和支持 Peripheral 角色的适配器。同一适�
 | `windows\BandKeyTray\BandKeyTray.csproj` | `<Version>x.y.z</Version>` |
 | `android\app\build.gradle.kts` | `bandKeyVersionName` 和 `versionCode` |
 
-`versionCode` 必须单调递增，不能重复使用已发布的值。当前版本为 `1.8.9` /
-`versionCode 16`。
+`versionCode` 必须单调递增，不能重复使用已发布的值。当前版本为 `1.9.0` /
+`versionCode 17`。
 
 ## 统一打包
 
@@ -239,9 +245,9 @@ BLE 需要 Windows 10 1809+ 和支持 Peripheral 角色的适配器。同一适�
 
 ```text
 dist/
-├── 1.8.9/
-│   ├── BandKey-1.8.9-windows-x64.exe
-│   ├── BandKey-1.8.9-android.apk
+├── 1.9.0/
+│   ├── BandKey-1.9.0-windows-x64.exe
+│   ├── BandKey-1.9.0-android.apk
 │   └── SHA256SUMS.txt
 └── latest/
     ├── BandKey-Setup.exe

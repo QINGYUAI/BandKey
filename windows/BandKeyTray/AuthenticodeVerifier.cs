@@ -1,16 +1,19 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 
 namespace BandKeyTray;
 
 [SupportedOSPlatform("windows")]
 internal static class AuthenticodeVerifier
 {
-    public const string RequireSignedEnvironmentVariable = "BANDKEY_REQUIRE_SIGNED_UPDATES";
+    public const string AllowUnsignedEnvironmentVariable = "BANDKEY_ALLOW_UNSIGNED_UPDATES";
 
     private const uint TrustENoSignature = 0x800B0100;
     private const uint TrustEProviderUnknown = 0x800B0001;
     private const uint TrustESubjectFormUnknown = 0x800B0003;
+    private const uint WtdRevokeWholeChain = 1;
 
     private static readonly Guid GenericVerifyV2 =
         new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
@@ -32,7 +35,7 @@ internal static class AuthenticodeVerifier
             {
                 cbStruct = (uint)Marshal.SizeOf<WinTrustData>(),
                 dwUIChoice = 2,
-                fdwRevocationChecks = 0,
+                fdwRevocationChecks = WtdRevokeWholeChain,
                 dwUnionChoice = 1,
                 pFile = fileInfoPointer,
                 dwStateAction = 0,
@@ -67,19 +70,18 @@ internal static class AuthenticodeVerifier
         }
     }
 
-    public static bool SignedUpdatesRequired =>
+    public static bool UnsignedUpdatesAllowed =>
         string.Equals(
-            Environment.GetEnvironmentVariable(RequireSignedEnvironmentVariable),
+            Environment.GetEnvironmentVariable(AllowUnsignedEnvironmentVariable),
             "1",
             StringComparison.Ordinal);
-
-    public static bool UnsignedUpdatesAllowed => !SignedUpdatesRequired;
 
     public static void RequireTrustedSignature(string path, string context)
     {
         var signature = Verify(path);
         if (signature.IsValid)
         {
+            RequireExpectedSigner(path, context);
             return;
         }
 
@@ -87,12 +89,40 @@ internal static class AuthenticodeVerifier
         {
             TrayLog.Write(
                 $"{context}: unsigned installer accepted because " +
-                $"{RequireSignedEnvironmentVariable} is not enabled");
+                $"{AllowUnsignedEnvironmentVariable}=1");
             return;
         }
 
         throw new UpdateCheckException(
             $"{context}未通过 Authenticode 验证：{signature.Message}。已阻止启动安装程序。");
+    }
+
+    private static void RequireExpectedSigner(string path, string context)
+    {
+        var expected = SignerPolicy.ExpectedSignerSha256;
+        if (expected.Length != 64 || expected.Any(character => !Uri.IsHexDigit(character)))
+        {
+            throw new UpdateCheckException(
+                "更新验签策略未配置发布者证书 SHA-256 指纹，已阻止启动安装程序。");
+        }
+
+        string actual;
+        try
+        {
+            using var certificate = X509Certificate.CreateFromSignedFile(path);
+            actual = Convert.ToHexString(SHA256.HashData(certificate.GetRawCertData()));
+        }
+        catch (Exception ex)
+        {
+            throw new UpdateCheckException(
+                $"{context}无法读取签名证书，已阻止启动安装程序。", ex);
+        }
+
+        if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UpdateCheckException(
+                $"{context}签名发布者不匹配，已阻止启动安装程序。");
+        }
     }
 
     [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]

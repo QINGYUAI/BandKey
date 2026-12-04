@@ -5,6 +5,18 @@ namespace BandKeyService;
 
 public static class NetworkAddressUtil
 {
+    public static string NormalizeSourceKey(IPAddress? address)
+    {
+        if (address is null)
+        {
+            return "unknown";
+        }
+
+        return address.IsIPv4MappedToIPv6
+            ? address.MapToIPv4().ToString()
+            : address.ToString();
+    }
+
     public static bool IsPrivateOrLoopback(IPAddress? address)
     {
         if (address is null)

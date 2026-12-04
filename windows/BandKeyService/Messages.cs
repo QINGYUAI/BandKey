@@ -2,7 +2,7 @@ namespace BandKeyService;
 
 public static class MessageTypes
 {
-    public const int ProtocolVersion = 2;
+    public const int ProtocolVersion = 3;
 
     public const string PairRequest = "pair_request";
     public const string PairChallenge = "pair_challenge";
@@ -19,7 +19,11 @@ public static class MessageTypes
     public const string Error = "error";
 }
 
-public sealed record PairRequest(string? DeviceName, string? DevicePublicKey, string? InstallId);
+public sealed record PairRequest(
+    string? DeviceName,
+    string? DevicePublicKey,
+    string? InstallId,
+    string? ClientNonce);
 public sealed record PairConfirm(string? PairingId, string? Pin);
 public sealed record DeviceRevokeRequest(string? DeviceId, string? Nonce, string? Signature);
 public sealed record StatusRequest(string? DeviceId);
@@ -31,8 +35,15 @@ public sealed record UnlockRequest(
     string? Method,
     string? KeyHint);
 public sealed record UnlockStatusRequest(long RequestId);
-public sealed record PairChallengeResponse(string PairingId);
-public sealed record PairSuccessResponse(string DeviceId, string DeviceName);
+public sealed record PairChallengeResponse(
+    string PairingId,
+    string ServerPublicKey,
+    string ServerFingerprint,
+    string ServerSignature);
+public sealed record PairSuccessResponse(
+    string DeviceId,
+    string DeviceName,
+    string ServerSignature);
 public sealed record DeviceRevokeResponse(bool Ok, bool Removed);
 public sealed record StatusResponse(
     int ProtocolVersion,

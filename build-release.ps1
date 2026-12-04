@@ -13,16 +13,22 @@ Set-Location $root
 
 $issPath = Join-Path $root 'installer\BandKey.iss'
 $issText = Get-Content -Raw -LiteralPath $issPath
+$issVersionMatch = [regex]::Match(
+    $issText,
+    '(?m)^\s*#define\s+AppVersion\s+"([^"]+)"')
+if (-not $issVersionMatch.Success) {
+    throw 'Cannot read AppVersion from installer\BandKey.iss'
+}
+$issVersion = $issVersionMatch.Groups[1].Value
 if (-not $Version) {
-    $match = [regex]::Match($issText, '(?m)^\s*#define\s+AppVersion\s+"([^"]+)"')
-    if (-not $match.Success) {
-        throw 'Cannot read AppVersion from installer\BandKey.iss'
-    }
-    $Version = $match.Groups[1].Value
+    $Version = $issVersion
 }
 
 if ($Version -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$') {
     throw "Invalid version: $Version"
+}
+if ($issVersion -ne $Version) {
+    throw "Version mismatch: installer\BandKey.iss uses '$issVersion', expected '$Version'"
 }
 
 $serviceProject = Join-Path $root 'windows\BandKeyService\BandKeyService.csproj'
@@ -48,12 +54,14 @@ foreach ($pair in @(
     }
 }
 
-$dotnet = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
-if (-not (Test-Path -LiteralPath $dotnet)) {
-    throw "dotnet SDK not found: $dotnet"
-}
-if (-not (& $dotnet --list-sdks)) {
-    throw "No .NET SDK found at: $dotnet"
+$dotnet = @(
+    (Join-Path $env:USERPROFILE '.dotnet10\dotnet.exe'),
+    (Join-Path $env:USERPROFILE '.dotnet\dotnet.exe')
+) | Where-Object {
+    (Test-Path -LiteralPath $_) -and ((& $_ --list-sdks) -match '^10\.')
+} | Select-Object -First 1
+if (-not $dotnet) {
+    throw 'No .NET 10 SDK found. Install it under %USERPROFILE%\.dotnet10 or %USERPROFILE%\.dotnet.'
 }
 
 $iscc = @(
@@ -66,9 +74,31 @@ if (-not $iscc) {
 }
 
 $signTool = $null
+$signerSha256 = ''
 if (-not $SkipWindows -and -not $AllowUnsignedWindows) {
     if (-not $CertificateThumbprint) {
         throw 'Windows release requires Authenticode signing. Set BANDKEY_SIGN_CERT_THUMBPRINT, pass -CertificateThumbprint, or use -AllowUnsignedWindows for an unsigned release.'
+    }
+
+    $normalizedThumbprint = ($CertificateThumbprint -replace '\s', '').ToUpperInvariant()
+    $signingCertificate = @(
+        Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My -CodeSigningCert `
+            -ErrorAction SilentlyContinue |
+        Where-Object { $_.Thumbprint -eq $normalizedThumbprint } |
+        Select-Object -First 1
+    )
+    if (-not $signingCertificate) {
+        throw "Code-signing certificate not found: $CertificateThumbprint"
+    }
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        $signerSha256 = -join (
+            $sha256.ComputeHash($signingCertificate[0].RawData) |
+            ForEach-Object { $_.ToString('x2') }
+        )
+    }
+    finally {
+        $sha256.Dispose()
     }
 
     $signTool = Get-ChildItem `
@@ -120,6 +150,12 @@ foreach ($name in @('BandKey-Setup.exe', 'BandKey.apk', 'SHA256SUMS.txt', 'VERSI
         Remove-Item -LiteralPath $path -Force
     }
 }
+if (-not $SkipWindows -and (Test-Path -LiteralPath $setupSource)) {
+    Remove-Item -LiteralPath $setupSource -Force
+}
+if (-not $SkipAndroid -and (Test-Path -LiteralPath $androidSource)) {
+    Remove-Item -LiteralPath $androidSource -Force
+}
 
 if (-not $SkipWindows) {
     Write-Host '==> Publish Windows Service'
@@ -128,15 +164,16 @@ if (-not $SkipWindows) {
     if ($LASTEXITCODE -ne 0) {
         throw "BandKeyService publish failed with exit code $LASTEXITCODE"
     }
-    Invoke-CodeSign (Join-Path $root 'windows\BandKeyService\bin\Release\net8.0\win-x64\publish\BandKeyService.exe')
+    Invoke-CodeSign (Join-Path $root 'windows\BandKeyService\bin\Release\net10.0\win-x64\publish\BandKeyService.exe')
 
     Write-Host '==> Publish Windows Tray'
     & $dotnet publish $trayProject -c Release -r win-x64 --self-contained true `
-        -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false
+        -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false `
+        -p:BandKeySignerSha256=$signerSha256
     if ($LASTEXITCODE -ne 0) {
         throw "BandKeyTray publish failed with exit code $LASTEXITCODE"
     }
-    Invoke-CodeSign (Join-Path $root 'windows\BandKeyTray\bin\Release\net8.0-windows10.0.19041.0\win-x64\publish\BandKeyTray.exe')
+    Invoke-CodeSign (Join-Path $root 'windows\BandKeyTray\bin\Release\net10.0-windows10.0.19041.0\win-x64\publish\BandKeyTray.exe')
 
     Write-Host '==> Build Credential Provider'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass `
@@ -171,7 +208,7 @@ if (-not $SkipAndroid) {
 }
 
 if (-not $SkipWindows -and $AllowUnsignedWindows) {
-    Write-Warning 'Windows artifacts are unsigned. In-app updates rely on SHA-256 until Authenticode signing is restored.'
+    Write-Warning 'Windows artifacts are unsigned. In-app updates block them unless BANDKEY_ALLOW_UNSIGNED_UPDATES=1 is set for local testing.'
 }
 if (Test-Path -LiteralPath $setupSource) {
     Copy-Item -LiteralPath $setupSource -Destination (Join-Path $latestDir 'BandKey-Setup.exe') -Force

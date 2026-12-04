@@ -21,7 +21,9 @@ data class PairingRecord(
     val deviceName: String,
     val privateKey: ByteArray,
     val publicKey: ByteArray,
-    val pairedAt: Long
+    val pairedAt: Long,
+    val serverPublicKey: String = "",
+    val serverFingerprint: String = ""
 ) {
     fun toKeyPair(): KeyPair {
         val factory = KeyFactory.getInstance("EC")
@@ -66,6 +68,8 @@ class PairingStore(context: Context) {
             .put("privateKey", encode(record.privateKey))
             .put("publicKey", encode(record.publicKey))
             .put("pairedAt", record.pairedAt)
+            .put("serverPublicKey", record.serverPublicKey)
+            .put("serverFingerprint", record.serverFingerprint)
             .toString()
 
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -97,7 +101,9 @@ class PairingStore(context: Context) {
                 deviceName = json.optString("deviceName", "我的手机"),
                 privateKey = decode(json.getString("privateKey")),
                 publicKey = decode(json.getString("publicKey")),
-                pairedAt = json.optLong("pairedAt", 0L)
+                pairedAt = json.optLong("pairedAt", 0L),
+                serverPublicKey = json.optString("serverPublicKey", ""),
+                serverFingerprint = json.optString("serverFingerprint", "")
             )
         } catch (_: Exception) {
             null

@@ -10,8 +10,10 @@ Windows 自身的登录校验，也不能替代 Windows Hello PIN。理解下面
 | --- | --- | --- |
 | 手机 ECDSA 私钥 | Android App 私有存储 | Android Keystore AES-256-GCM 加密 |
 | 配对记录 | Android App 私有存储 | Android Keystore 加密 |
+| 电脑身份私钥 | `C:\ProgramData\BandKey\server-identity.dat` | DPAPI `LocalMachine` 加密，ACL 限制为 SYSTEM/管理员 |
 | NFC 令牌 | 实体卡 + 手机本地 SHA-256 指纹 | 随机 32 字节令牌；手机记录加密 |
-| Windows 账户密码 | `C:\ProgramData\BandKey\credential.dat` | DPAPI `LocalMachine` 加密 |
+| Windows账户名与密码 | `C:\ProgramData\BandKey\credential.bundle` | DPAPI `LocalMachine` 加密的单一原子文件 |
+| 旧版兼容凭据 | `credential.dat` / `username.txt` | DPAPI `LocalMachine`；仅用于升级过渡 |
 | 设备授权列表 | Windows 服务数据目录 | ACL 限制为 SYSTEM/管理员 |
 | 解锁最终结果 | `C:\ProgramData\BandKey\outcomes` | SYSTEM/管理员 ACL |
 
@@ -44,6 +46,11 @@ Credential Provider（LogonUI）
   触发全局冷却。
 - 配对请求按来源和全局速率限速，并限制同时待确认的请求数量；被拒绝的请求不会
   消耗 PIN 或授权记录。
+- 电脑生成并持久化独立的 ECDSA P-256 身份密钥，私钥由 DPAPI `LocalMachine`
+  加密保存。配对挑战由该私钥签名，手机验证后再显示可用于核对的电脑身份指纹。
+- 手机与电脑托盘会显示同一个 16 位指纹（`SHA-256(SPKI)` 前 8 字节）。用户必须
+  逐字核对一致，并在手机上显式勾选确认后才能提交 PIN。
+- 配对成功响应同样由电脑身份私钥签名，手机验证通过后才保存授权记录。
 - 手机生成 ECDSA P-256 密钥对，向电脑提交公钥；私钥不离开手机。
 - 手机同时提交持久化的 `installId`，电脑端据此把同一安装实例的重复配对轮换为同一条授权记录，而不是无限追加。
 - 配对成功后，电脑只信任该设备公钥对应的签名。
@@ -73,8 +80,10 @@ Windows Hello PIN 由 TPM/NGC 管理，第三方 Credential Provider 无法读�
 1. 托盘通过 `BandKeyTrayPipe` 提交凭据。
 2. 服务确认管道客户端身份与提交账户一致。
 3. 服务使用 `LogonUser` 实际验证密码。
-4. 服务使用 DPAPI `LocalMachine` 加密并原子写入
-   `C:\ProgramData\BandKey\credential.dat`。
+4. 服务把用户名和密码封装为单一版本化载荷，使用 DPAPI `LocalMachine` 加密并
+   原子写入 `C:\ProgramData\BandKey\credential.bundle`。
+5. 旧版 `credential.dat` / `username.txt` 只作为兼容镜像同步；新凭据提供程序优先
+   读取 `credential.bundle`，包损坏时 fail closed，不会回退到可能过期的旧文件。
 
 Windows 或域策略拒绝该密码后，服务会标记 `credentialRejected` 并停止自动解锁，
 直到用户在托盘重新保存凭据。
@@ -100,6 +109,8 @@ Windows 或域策略拒绝该密码后，服务会标记 `credentialRejected` �
 - WebSocket、LAN 和 BLE 当前以应用层签名保证授权，不使用自定义 TLS。
 - Windows 密码不会通过手机通道传输。
 - 解锁消息中的设备 ID、时间戳、状态摘要可能在局域网中被观察。
+- 配对挑战、公钥、指纹和 PIN 输入阶段仍通过明文通道传输；指纹核对用于阻止
+  主动中间人冒充电脑，但不能替代已认证加密通道。
 - 服务端对公网来源直接拒绝，并只对私有地址/回环地址提供 LAN 发现与解锁。
 - 防火墙规则只开放专用/域网络和本地子网，部署时不要把电脑网络设为“公用网络”。
 
@@ -107,9 +118,10 @@ Windows 或域策略拒绝该密码后，服务会标记 `credentialRejected` �
 
 - Windows 更新包必须先通过官方 `SHA256SUMS.txt` 的 SHA-256 校验。
 - 下载完成后和启动安装器前都会再次校验哈希，并调用 Authenticode
-  `WinVerifyTrust` 检查签名链。
-- 当前未配置发布者证书，未签名安装包默认允许启动；签名损坏或证书链无效时仍会
-  阻止。设置 `BANDKEY_REQUIRE_SIGNED_UPDATES=1` 可恢复强制验签。
+  `WinVerifyTrust` 检查签名链、吊销状态，并固定发布者证书 SHA-256 指纹。
+- 未签名安装包默认阻止。仅可在隔离测试环境显式设置
+  `BANDKEY_ALLOW_UNSIGNED_UPDATES=1` 临时放行完全未签名的文件；签名损坏、证书
+  吊销或发布者不匹配仍会阻止，正式环境不得设置该变量。
 - SHA-256 文件与安装包来自同一 GitHub Release，因此必须保护仓库发布权限。
 
 ## NFC 安全边界
@@ -127,6 +139,10 @@ Windows 或域策略拒绝该密码后，服务会标记 `credentialRejected` �
 - 不提供互联网远程解锁，也不建议把端口映射到公网。
 - 不提供卡片挑战响应或防克隆硬件；实体卡应视为可复制的物理钥匙。
 - 不提供多用户共用同一服务实例的隔离；凭据对应托盘当前登录用户。
+- 首次配对会认证电脑身份，但手机尚未向电脑提供独立于 PIN 的私钥持有证明。
+  配对应在可信局域网或近场环境中完成；不要把设备名称、指纹或 PIN 交给他人核对。
+- 指纹核对依赖用户主动比较。如果用户在未查看电脑托盘指纹的情况下直接确认，
+  主动中间人防护会失效。
 
 ## 部署建议
 

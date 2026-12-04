@@ -8,8 +8,16 @@ public static class CryptoUtil
     public static ECDsa ImportPublicKey(string spkiBase64)
     {
         var ecdsa = ECDsa.Create();
-        ecdsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String(spkiBase64), out _);
-        return ecdsa;
+        try
+        {
+            ecdsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String(spkiBase64), out _);
+            return ecdsa;
+        }
+        catch
+        {
+            ecdsa.Dispose();
+            throw;
+        }
     }
 
     public static bool VerifySignature(string spkiBase64, string data, string signatureBase64)

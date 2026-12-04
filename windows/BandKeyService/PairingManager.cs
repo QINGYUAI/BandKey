@@ -7,17 +7,32 @@ public sealed record PendingPair(
     string Pin,
     string DeviceName,
     string PublicKey,
+    string ClientNonce,
     string? InstallId,
     DateTimeOffset CreatedAt,
     DateTimeOffset ExpiresAt,
     string SourceKey);
 
-public sealed record PairingInfo(string DeviceName, string Pin, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
+public sealed record PairingInfo(
+    string DeviceName,
+    string Pin,
+    string ServerFingerprint,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset ExpiresAt);
 
-public sealed record PairingStartResult(string? PairingId, string? Pin, string Error)
+public sealed record PairingStartResult(
+    string? PairingId,
+    string? Pin,
+    string? ServerPublicKey,
+    string? ServerFingerprint,
+    string? ServerSignature,
+    string Error)
 {
     public bool Ok => !string.IsNullOrEmpty(PairingId)
                       && !string.IsNullOrEmpty(Pin)
+                      && !string.IsNullOrEmpty(ServerPublicKey)
+                      && !string.IsNullOrEmpty(ServerFingerprint)
+                      && !string.IsNullOrEmpty(ServerSignature)
                       && string.IsNullOrEmpty(Error);
 }
 
@@ -41,10 +56,13 @@ public sealed class PairingManager
     private const int MaxGlobalRequests = 20;
     private const int MaxDeviceNameLength = 64;
     private const int MaxPublicKeyLength = 4096;
+    private const int MinClientNonceLength = 32;
+    private const int MaxClientNonceLength = 128;
     private const int MaxInstallIdLength = 64;
     private const int MaxSourceKeyLength = 128;
 
     private readonly string? _fixedPin;
+    private readonly ServerIdentity _identity;
     private readonly object _gate = new();
     private readonly Dictionary<string, PendingPair> _pending = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _attempts = new(StringComparer.Ordinal);
@@ -56,12 +74,13 @@ public sealed class PairingManager
     private DateTimeOffset _windowExpiresAt;
     private DateTimeOffset _blockedUntil;
 
-    public PairingManager(string? fixedPin)
+    public PairingManager(string? fixedPin, ServerIdentity identity)
     {
         _fixedPin = string.IsNullOrWhiteSpace(fixedPin) ? null : fixedPin.Trim();
+        _identity = identity ?? throw new ArgumentNullException(nameof(identity));
     }
 
-    public PairingWindowResult OpenWindow()
+    public PairingWindowResult OpenWindow(bool trustedLocal = false)
     {
         var now = DateTimeOffset.UtcNow;
         lock (_gate)
@@ -69,7 +88,13 @@ public sealed class PairingManager
             PruneExpired(now);
             if (now < _blockedUntil)
             {
-                return new PairingWindowResult(null, "pairing_locked");
+                if (!trustedLocal)
+                {
+                    return new PairingWindowResult(null, "pairing_locked");
+                }
+
+                _blockedUntil = DateTimeOffset.MinValue;
+                _pinFailures.Clear();
             }
 
             _windowExpiresAt = now + PairingWindowLifetime;
@@ -93,15 +118,15 @@ public sealed class PairingManager
         string deviceName,
         string publicKey,
         string? installId = null,
-        string? sourceKey = null)
+        string? sourceKey = null,
+        string? clientNonce = null)
     {
         if (string.IsNullOrWhiteSpace(publicKey) || publicKey.Length > MaxPublicKeyLength)
         {
             throw new CryptographicException("公钥长度无效");
         }
 
-        using var _ = CryptoUtil.ImportPublicKey(publicKey);
-
+        var normalizedClientNonce = NormalizeClientNonce(clientNonce);
         var normalizedInstallId = NormalizeInstallId(installId);
         var normalizedSource = NormalizeSourceKey(sourceKey);
         var now = DateTimeOffset.UtcNow;
@@ -111,18 +136,20 @@ public sealed class PairingManager
             PruneExpired(now);
             if (now >= _windowExpiresAt)
             {
-                return new PairingStartResult(null, null, "pairing_closed");
+                return new PairingStartResult(null, null, null, null, null, "pairing_closed");
             }
 
             if (now < _blockedUntil)
             {
-                return new PairingStartResult(null, null, "pairing_locked");
+                return new PairingStartResult(null, null, null, null, null, "pairing_locked");
             }
 
             if (!AllowRequest(now, normalizedSource))
             {
-                return new PairingStartResult(null, null, "pairing_rate_limited");
+                return new PairingStartResult(null, null, null, null, null, "pairing_rate_limited");
             }
+
+            using var _ = CryptoUtil.ImportPublicKey(publicKey);
 
             var replaced = _pending
                 .Where(pair => string.Equals(pair.Value.SourceKey, normalizedSource, StringComparison.Ordinal))
@@ -136,7 +163,7 @@ public sealed class PairingManager
 
             if (_pending.Count >= MaxPendingPairings)
             {
-                return new PairingStartResult(null, null, "pairing_busy");
+                return new PairingStartResult(null, null, null, null, null, "pairing_busy");
             }
 
             var pairingId = Guid.NewGuid().ToString("N");
@@ -151,12 +178,24 @@ public sealed class PairingManager
                 pin,
                 NormalizeDeviceName(deviceName),
                 publicKey,
+                normalizedClientNonce,
                 normalizedInstallId,
                 now,
                 expiresAt,
                 normalizedSource);
 
-            return new PairingStartResult(pairingId, pin, string.Empty);
+            var serverPublicKey = _identity.PublicKey;
+            return new PairingStartResult(
+                pairingId,
+                pin,
+                serverPublicKey,
+                _identity.Fingerprint,
+                _identity.Sign(PairingProtocol.CreateChallengeTranscript(
+                    pairingId,
+                    normalizedClientNonce,
+                    publicKey,
+                    serverPublicKey)),
+                string.Empty);
         }
     }
 
@@ -169,7 +208,12 @@ public sealed class PairingManager
             var pair = _pending.Values.OrderByDescending(pairing => pairing.CreatedAt).FirstOrDefault();
             return pair is null
                 ? null
-                : new PairingInfo(pair.DeviceName, pair.Pin, pair.CreatedAt, pair.ExpiresAt);
+                : new PairingInfo(
+                    pair.DeviceName,
+                    pair.Pin,
+                    _identity.Fingerprint,
+                    pair.CreatedAt,
+                    pair.ExpiresAt);
         }
     }
 
@@ -339,6 +383,18 @@ public sealed class PairingManager
                 !char.IsAsciiLetterOrDigit(character) && character is not '-' and not '_'))
         {
             throw new ArgumentException("安装实例 ID 无效");
+        }
+
+        return normalized;
+    }
+
+    private static string NormalizeClientNonce(string? clientNonce)
+    {
+        var normalized = (clientNonce ?? "").Trim();
+        if (normalized.Length is < MinClientNonceLength or > MaxClientNonceLength
+            || normalized.Any(character => !char.IsAsciiHexDigit(character)))
+        {
+            throw new ArgumentException("配对随机数无效");
         }
 
         return normalized;

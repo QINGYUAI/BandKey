@@ -1,6 +1,11 @@
 namespace BandKeyTray;
 
-internal sealed record PairingInfo(string DeviceName, string Pin, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
+internal sealed record PairingInfo(
+    string DeviceName,
+    string Pin,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset ExpiresAt,
+    string? ServerFingerprint = null);
 
 internal sealed record PairingModeState(bool Success, DateTimeOffset? ExpiresAt, string Error);
 

@@ -36,6 +36,32 @@ static ECDsa NewKey() => ECDsa.Create(ECCurve.NamedCurves.nistP256);
 
 static string Spki(ECDsa key) => Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
 
+static string Fingerprint(string publicKeySpki)
+{
+    var hash = SHA256.HashData(Convert.FromBase64String(publicKeySpki));
+    var shortHash = Convert.ToHexString(hash.AsSpan(0, 8));
+    return string.Join(
+        "-",
+        Enumerable.Range(0, 4)
+            .Select(index => shortHash.Substring(index * 4, 4)));
+}
+
+static void VerifyServerSignature(
+    string publicKeySpki,
+    string transcript,
+    string signatureBase64)
+{
+    using var key = ECDsa.Create();
+    key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKeySpki), out _);
+    Assert(
+        key.VerifyData(
+            Encoding.UTF8.GetBytes(transcript),
+            Convert.FromBase64String(signatureBase64),
+            HashAlgorithmName.SHA256,
+            DSASignatureFormat.Rfc3279DerSequence),
+        "server identity signature verified");
+}
+
 static string SignRevoke(ECDsa key, string deviceId, string nonce)
 {
     var data = $"revoke:{deviceId}:{nonce}";
@@ -57,18 +83,38 @@ using (var openPairing = await http.PostAsync(
 
 async Task<string> Pair(ECDsa key)
 {
+    var clientNonce = Convert.ToHexString(
+        RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+    var clientPublicKey = Spki(key);
     var challenge = await Exchange(socket, new
     {
         type = "pair_request",
         payload = new
         {
             deviceName = "E2E手机",
-            devicePublicKey = Spki(key),
+            devicePublicKey = clientPublicKey,
+            clientNonce,
             installId = "install-e2e"
         }
     });
-    var pairingId = challenge.GetProperty("payload").GetProperty("pairingId").GetString();
+    Assert(challenge.GetProperty("type").GetString() == "pair_challenge", "pair challenge");
+    var challengePayload = challenge.GetProperty("payload");
+    var pairingId = challengePayload.GetProperty("pairingId").GetString();
     Assert(!string.IsNullOrWhiteSpace(pairingId), "pairingId returned");
+    var serverPublicKey = challengePayload.GetProperty("serverPublicKey").GetString();
+    var serverFingerprint = challengePayload.GetProperty("serverFingerprint").GetString();
+    Assert(!string.IsNullOrWhiteSpace(serverPublicKey), "server public key returned");
+    Assert(Fingerprint(serverPublicKey!) == serverFingerprint, "server fingerprint matches");
+    VerifyServerSignature(
+        serverPublicKey!,
+        string.Join(
+            "\n",
+            "bandkey-pair-challenge-v1",
+            pairingId,
+            clientNonce,
+            clientPublicKey,
+            serverPublicKey),
+        challengePayload.GetProperty("serverSignature").GetString()!);
 
     var confirm = await Exchange(socket, new
     {
@@ -76,7 +122,35 @@ async Task<string> Pair(ECDsa key)
         payload = new { pairingId, pin = "123456" }
     });
     Assert(confirm.GetProperty("type").GetString() == "pair_success", "pair success");
-    return confirm.GetProperty("payload").GetProperty("deviceId").GetString()!;
+    var successPayload = confirm.GetProperty("payload");
+    var deviceId = successPayload.GetProperty("deviceId").GetString()!;
+    VerifyServerSignature(
+        serverPublicKey!,
+        string.Join(
+            "\n",
+            "bandkey-pair-success-v1",
+            pairingId,
+            clientNonce,
+            deviceId),
+        successPayload.GetProperty("serverSignature").GetString()!);
+    return deviceId;
+}
+
+using (var oldClientKey = NewKey())
+{
+    var upgradeRequired = await Exchange(socket, new
+    {
+        type = "pair_request",
+        payload = new
+        {
+            deviceName = "旧版客户端",
+            devicePublicKey = Spki(oldClientKey)
+        }
+    });
+    Assert(
+        upgradeRequired.GetProperty("payload").GetProperty("code").GetString()
+        == "pairing_upgrade_required",
+        "pairing without client nonce rejected");
 }
 
 using var firstKey = NewKey();

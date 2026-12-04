@@ -1,10 +1,14 @@
-# BandKey 通信协议 v2
+# BandKey 通信协议 v3
 
-> 适用版本：`1.8.9` · [文档索引](README.md) · [系统架构](architecture.md) ·
+> 适用版本：`1.9.0` · [文档索引](README.md) · [系统架构](architecture.md) ·
 > [安全模型](security.md)
 
 手机（Android）与 Windows 服务（`BandKeyService`）之间使用同一套 JSON 消息与签名
 协议，可运行在三种业务传输通道上；UDP 只负责局域网发现。
+
+当前 `protocolVersion` 为 3。v3 只收紧配对握手；`status`、`unlock` 和
+`unlock_status` 的 v2 语义保持兼容。已经配对的旧客户端仍可对已升级服务发起解锁，
+但新配对要求手机和电脑端都支持 v3。
 
 | 通道 | 地址 | 编码 | 用途 |
 | --- | --- | --- | --- |
@@ -35,10 +39,14 @@ NDJSON 通道要求每条消息以 `\n` 结尾。当前实现的消息上限：
 
 ## 密码学约定
 
-- 签名算法：`ECDSA P-256 / SHA-256`，签名为 **P1363 原始格式**（`r||s`，64 字节）的 Base64。
+- 手机授权签名：`ECDSA P-256 / SHA-256`，签名为 **P1363 原始格式**
+  （`r||s`，64 字节）的 Base64。
+- 电脑身份签名：`ECDSA P-256 / SHA-256`，签名为 **DER/RFC 3279 序列**的 Base64。
 - 公钥编码：**SubjectPublicKeyInfo (SPKI) DER** 的 Base64，与 Java/Kotlin 的 `ECPublicKey.encoded`、C# 的 `ECDsa.ExportSubjectPublicKeyInfo()` 互通。
 - 防重放：随机 `nonce`（8~128 字符）+ Unix 秒级 `timestamp`。服务端校验时间偏差 ±120 秒，并缓存 nonce 5 分钟。
-- 配对 PIN 只用于建立首次信任；后续解锁只依赖手机私钥签名。
+- 配对 PIN 与电脑身份指纹共同建立首次信任；后续解锁只依赖手机私钥签名。
+- 电脑身份指纹为 `SHA-256(SPKI DER)` 前 8 字节的大写十六进制，按 4 位分组，例如
+  `A1B2-C3D4-E5F6-7890`。
 
 ## 配对流程
 
@@ -53,10 +61,15 @@ NDJSON 通道要求每条消息以 `\n` 结尾。当前实现的消息上限：
   "payload": {
     "deviceName": "Pixel 9 Pro",
     "devicePublicKey": "<base64 SPKI>",
-    "installId": "550e8400-e29b-41d4-a716-446655440000"
+    "installId": "550e8400-e29b-41d4-a716-446655440000",
+    "clientNonce": "6f2c7f8423d14fd0a69b9a3c6fbc6a20"
   }
 }
 ```
+
+`clientNonce` 必填，为 32~128 位十六进制字符。它把本次配对挑战绑定到手机当前的
+请求，防止旧挑战被重放。没有 `clientNonce` 的客户端会收到
+`pairing_upgrade_required`，必须升级手机 App 后重新配对。
 
 `installId` 是手机 App 首次启动时生成并持久化的安装实例标识（1~64 位字母、数字、`-`、`_`），
 解除配对不会清除它。电脑端按 `installId` 识别“同一台手机的同一安装实例”：
@@ -65,11 +78,39 @@ NDJSON 通道要求每条消息以 `\n` 结尾。当前实现的消息上限：
 - 同一 `installId` 再次配对时，原地轮换公钥并更新 `lastPairedAt`，`deviceId` 与创建时间保持不变，不新增记录。
 - 旧版本客户端不发送 `installId`，电脑端仍按公钥去重，并在列表中标记为“旧记录”。
 
-服务端为本次请求生成 6 位 PIN（只在电脑托盘显示、不回传手机），返回：
+服务端为本次请求生成 6 位 PIN（只在电脑托盘显示、不回传手机），并使用持久化的
+电脑身份私钥签名以下原文：
+
+```text
+bandkey-pair-challenge-v1
+<pairingId>
+<clientNonce>
+<devicePublicKey>
+<serverPublicKey>
+```
+
+返回：
 
 ```json
-{ "type": "pair_challenge", "payload": { "pairingId": "…" } }
+{
+  "type": "pair_challenge",
+  "payload": {
+    "pairingId": "…",
+    "serverPublicKey": "<base64 SPKI>",
+    "serverFingerprint": "A1B2-C3D4-E5F6-7890",
+    "serverSignature": "<base64 DER signature>"
+  }
+}
 ```
+
+手机必须先完成以下检查，失败时不得显示 PIN 输入框：
+
+1. 用 `serverPublicKey` 的 SPKI 重新计算指纹，必须与 `serverFingerprint` 完全一致。
+2. 按上述原文验证 `serverSignature`，签名公钥必须是 `serverPublicKey`。
+3. 在手机界面显示指纹，并要求用户逐字核对电脑托盘中的四组指纹。
+
+指纹不一致返回 `pairing_fingerprint_invalid`；签名无效返回
+`pairing_server_signature_invalid`。这两种情况都应中止配对并重新发起挑战。
 
 ### 2. 手机输入 PIN 确认
 
@@ -85,9 +126,24 @@ NDJSON 通道要求每条消息以 `\n` 结尾。当前实现的消息上限：
 ```json
 {
   "type": "pair_success",
-  "payload": { "deviceId": "…", "deviceName": "Pixel 9 Pro" }
+  "payload": {
+    "deviceId": "…",
+    "deviceName": "Pixel 9 Pro",
+    "serverSignature": "<base64 DER signature>"
+  }
 }
 ```
+
+手机使用同一个电脑身份公钥验证以下成功原文：
+
+```text
+bandkey-pair-success-v1
+<pairingId>
+<clientNonce>
+<deviceId>
+```
+
+验证失败时不得保存配对记录，并返回 `pairing_server_signature_invalid`。
 
 PIN 有效期不超过 5 分钟配对窗口；确认成功或过期后失效。错误 PIN 可在有效期内
 重试，但同一配对请求连续输错 5 次后会立即失效。服务端还会按来源和全局限制请求
@@ -95,6 +151,7 @@ PIN 有效期不超过 5 分钟配对窗口；确认成功或过期后失效。�
 
 配对窗口关闭、请求过于频繁、已有其他待确认请求或进入失败冷却时，分别返回
 `pairing_closed`、`pairing_rate_limited`、`pairing_busy`、`pairing_locked`。
+客户端版本不支持 v3 配对时返回 `pairing_upgrade_required`。
 
 ## 撤销授权
 
@@ -305,7 +362,8 @@ BANDKEY_DISCOVER
 
 1. 管道客户端身份必须与提交的 Windows 账户一致（`GetImpersonationUserName`）。
 2. 使用 `LogonUser` 实际验证账户密码。
-3. 通过 `DPAPI LocalMachine` 加密后原子写入 `C:\ProgramData\BandKey`。
+3. 将用户名和密码封装为单一版本化载荷，通过 `DPAPI LocalMachine` 加密后原子
+   写入 `C:\ProgramData\BandKey\credential.bundle`；旧文件仅作升级兼容镜像。
 
 读取状态：
 

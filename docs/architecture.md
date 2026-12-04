@@ -79,21 +79,25 @@ BLE GATT 特征：
 ```text
 手机                        电脑服务                       托盘
  │                            │<───────────────────────────│ 用户开启 5 分钟配对模式
- │  pair_request              │                            │
+ │  pair_request + clientNonce│                            │
  │───────────────────────────>│ 检查窗口/限速并生成 PIN    │
- │  pair_challenge            │───────────────────────────>│ 显示 6 位 PIN
- │<───────────────────────────│                            │
+ │  pair_challenge + 身份签名 │───────────────────────────>│ 显示 PIN 与电脑指纹
+ │<───────────────────────────│ 持久化电脑身份私钥         │
+ │  验签并核对两端指纹        │                            │
  │  用户输入 PIN              │                            │
  │  pair_confirm              │                            │
  │───────────────────────────>│ 校验 PIN、保存设备公钥     │
- │  pair_success              │                            │
+ │  pair_success + 身份签名   │                            │
  │<───────────────────────────│                            │
 ```
 
 PIN 不回传手机，手机只在本地输入。配对窗口外返回 `pairing_closed`；PIN 和请求
-限速状态只保存在内存中。配对成功后，后续解锁只依赖手机私钥签名。
+限速状态只保存在内存中。电脑身份私钥保存在 DPAPI 加密的
+`server-identity.dat` 中，配对挑战和成功响应均由它签名；手机验证签名并核对电脑
+托盘与本机显示的 16 位指纹后才保存授权。配对成功后，后续解锁只依赖手机私钥签名。
 
-`pair_request` 还会携带手机持久化的 `installId`。`DeviceStore` 优先按 `installId` 查找记录：
+`pair_request` 还会携带手机持久化的 `installId` 和一次性 `clientNonce`。
+`DeviceStore` 优先按 `installId` 查找记录：
 同一安装实例重新配对时原地轮换公钥并保留 `DeviceId`，避免同一手机产生多条授权；
 旧版记录没有 `installId`，继续按公钥去重并在界面标记为“旧记录”。
 
@@ -153,8 +157,9 @@ HTTP 只保留 `GET /health`；`/status`、`/pairing`、`/devices`、`/credentia
 | 项目 | 位置/值 |
 | --- | --- |
 | 设备与凭据 | `C:\ProgramData\BandKey` |
-| Windows 凭据密文 | `C:\ProgramData\BandKey\credential.dat` |
-| Windows 用户名 | `C:\ProgramData\BandKey\username.txt` |
+| 电脑身份密钥 | `C:\ProgramData\BandKey\server-identity.dat` |
+| Windows 凭据包 | `C:\ProgramData\BandKey\credential.bundle` |
+| 旧版兼容凭据 | `C:\ProgramData\BandKey\credential.dat`、`username.txt` |
 | CP 最终结果补交 | `C:\ProgramData\BandKey\outcomes\<requestId>.result` |
 | Windows 服务日志 | `C:\ProgramData\BandKey\service.log` |
 | 凭据提供程序日志 | `C:\ProgramData\BandKey\cp.log` |
@@ -167,8 +172,8 @@ HTTP 只保留 `GET /health`；`/status`、`/pairing`、`/devices`、`/credentia
 
 | 模块 | 实现 |
 | --- | --- |
-| Windows 服务 | C# / .NET 8、Kestrel WebSocket、TCP/UDP、命名管道、ECDSA P-256 |
-| 托盘和 BLE | .NET 8 WinForms、WinRT GATT、自绘控件 |
+| Windows 服务 | C# / .NET 10 LTS、Kestrel WebSocket、TCP/UDP、命名管道、ECDSA P-256 |
+| 托盘和 BLE | .NET 10 LTS WinForms、WinRT GATT、自绘控件 |
 | 凭据提供程序 | C++17、WinSDK COM、Winlogon Credential Provider |
 | Android | Kotlin、Jetpack Compose、OkHttp、Android Keystore、NFC、AppWidget |
 | 打包 | Inno Setup 6、自包含单文件发布、Gradle Release 构建 |

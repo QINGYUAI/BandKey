@@ -18,6 +18,14 @@ data class RevokeTicket(
     val signature: String
 )
 
+data class PairingChallenge(
+    val pairingId: String,
+    val serverPublicKey: String,
+    val serverFingerprint: String,
+    val serverSignature: String,
+    val clientNonce: String
+)
+
 fun createRevokeTicket(keyPair: KeyPair, deviceId: String): RevokeTicket {
     val nonce = UUID.randomUUID().toString().replace("-", "")
     val data = "revoke:$deviceId:$nonce".toByteArray(Charsets.UTF_8)
@@ -113,27 +121,83 @@ class ProtocolClient(private val transport: Transport) : Closeable {
         runCatching { transport.close() }
     }
 
-    suspend fun pairChallenge(keyPair: KeyPair, deviceName: String, installId: String? = null): String {
+    suspend fun pairChallenge(
+        keyPair: KeyPair,
+        deviceName: String,
+        installId: String? = null
+    ): PairingChallenge {
         val publicKey = Crypto.publicKeySpkiBase64(keyPair.public as ECPublicKey)
+        val clientNonce = UUID.randomUUID().toString().replace("-", "")
         val payload = JSONObject()
             .put("deviceName", deviceName)
             .put("devicePublicKey", publicKey)
+            .put("clientNonce", clientNonce)
         if (!installId.isNullOrBlank()) {
             payload.put("installId", installId)
         }
-        val challenge = request(
+        val response = request(
             "pair_challenge", "pair_request",
             payload
         )
-        return challenge.getJSONObject("payload").getString("pairingId")
+        val challenge = response.getJSONObject("payload")
+        val pairingId = requiredPairingField(challenge, "pairingId")
+        val serverPublicKey = requiredPairingField(challenge, "serverPublicKey")
+        val serverFingerprint = requiredPairingField(challenge, "serverFingerprint")
+        val serverSignature = requiredPairingField(challenge, "serverSignature")
+
+        val actualFingerprint = Crypto.serverFingerprint(serverPublicKey)
+        if (!actualFingerprint.equals(serverFingerprint, ignoreCase = false)) {
+            throw ProtocolException("pairing_fingerprint_invalid: 电脑身份指纹不一致")
+        }
+
+        val transcript = pairingTranscript(
+            "bandkey-pair-challenge-v1",
+            pairingId,
+            clientNonce,
+            publicKey,
+            serverPublicKey
+        )
+        if (!Crypto.verifyServerSignatureBase64(
+                serverPublicKey,
+                transcript.toByteArray(Charsets.UTF_8),
+                serverSignature
+            )
+        ) {
+            throw ProtocolException("pairing_server_signature_invalid: 电脑身份签名无效")
+        }
+
+        return PairingChallenge(
+            pairingId = pairingId,
+            serverPublicKey = serverPublicKey,
+            serverFingerprint = serverFingerprint,
+            serverSignature = serverSignature,
+            clientNonce = clientNonce
+        )
     }
 
-    suspend fun pairConfirm(pairingId: String, pin: String): String {
+    suspend fun pairConfirm(challenge: PairingChallenge, pin: String): String {
         val success = request(
             "pair_success", "pair_confirm",
-            JSONObject().put("pairingId", pairingId).put("pin", pin)
+            JSONObject().put("pairingId", challenge.pairingId).put("pin", pin)
         )
-        return success.getJSONObject("payload").getString("deviceId")
+        val payload = success.getJSONObject("payload")
+        val deviceId = requiredPairingField(payload, "deviceId")
+        val serverSignature = requiredPairingField(payload, "serverSignature")
+        val transcript = pairingTranscript(
+            "bandkey-pair-success-v1",
+            challenge.pairingId,
+            challenge.clientNonce,
+            deviceId
+        )
+        if (!Crypto.verifyServerSignatureBase64(
+                challenge.serverPublicKey,
+                transcript.toByteArray(Charsets.UTF_8),
+                serverSignature
+            )
+        ) {
+            throw ProtocolException("pairing_server_signature_invalid: 配对成功响应签名无效")
+        }
+        return deviceId
     }
 
     suspend fun serverStatus(deviceId: String?): JSONObject {
@@ -192,5 +256,16 @@ class ProtocolClient(private val transport: Transport) : Closeable {
         opened = false
         takePending()?.deferred?.completeExceptionally(ProtocolException("连接已关闭"))
         transport.close()
+    }
+
+    private fun pairingTranscript(vararg fields: String): String =
+        fields.joinToString("\n") { it.trim() }
+
+    private fun requiredPairingField(payload: JSONObject, name: String): String {
+        val value = payload.optString(name).trim()
+        if (value.isEmpty()) {
+            throw ProtocolException("pairing_upgrade_required: 电脑端协议过旧，请升级后重试")
+        }
+        return value
     }
 }

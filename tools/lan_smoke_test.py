@@ -10,6 +10,7 @@ import urllib.request
 import uuid
 
 sys.path.insert(0, os.path.dirname(__file__))
+from pairing_protocol import verify_pair_challenge, verify_pair_success  # noqa: E402
 from simulate_phone import load_or_create_key, public_spki_b64, sign_p1363  # noqa: E402
 
 
@@ -56,6 +57,8 @@ def main():
     udp.close()
 
     key = load_or_create_key(args.keyfile)
+    client_public_key = public_spki_b64(key)
+    client_nonce = uuid.uuid4().hex
     sock = socket.create_connection((args.host, args.tcp_port), 5)
     sock.settimeout(10)
     stream = sock.makefile("rwb")
@@ -64,11 +67,22 @@ def main():
             "type": "pair_request",
             "payload": {
                 "deviceName": "LAN-Test",
-                "devicePublicKey": public_spki_b64(key),
+                "devicePublicKey": client_public_key,
+                "clientNonce": client_nonce,
             },
         })
         challenge = read_line(stream)
         print("pair_challenge:", challenge)
+        if challenge.get("type") != "pair_challenge":
+            raise RuntimeError(f"配对请求未进入挑战阶段：{challenge}")
+        try:
+            server_public_key = verify_pair_challenge(
+                challenge["payload"],
+                client_nonce,
+                client_public_key,
+            )
+        except ValueError as error:
+            raise RuntimeError(str(error)) from error
         pairing_id = challenge["payload"]["pairingId"]
 
         send_line(stream, {
@@ -77,7 +91,19 @@ def main():
         })
         success = read_line(stream)
         print("pair_success:", success)
+        if success.get("type") != "pair_success":
+            raise RuntimeError(f"配对确认失败：{success}")
         device_id = success["payload"]["deviceId"]
+        try:
+            verify_pair_success(
+                success["payload"],
+                pairing_id,
+                client_nonce,
+                device_id,
+                server_public_key,
+            )
+        except ValueError as error:
+            raise RuntimeError(str(error)) from error
 
         send_line(stream, {
             "type": "status",
@@ -85,7 +111,7 @@ def main():
         })
         status = read_line(stream)
         print("status_result:", status)
-        if status.get("payload", {}).get("protocolVersion", 0) < 2:
+        if status.get("payload", {}).get("protocolVersion", 0) < 3:
             raise SystemExit(1)
         if not status.get("payload", {}).get("paired"):
             raise SystemExit(1)

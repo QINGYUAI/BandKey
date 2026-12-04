@@ -33,7 +33,6 @@ object BackgroundUnlock {
     const val KEY_LAST_MESSAGE = "widget_last_message"
     const val KEY_LAST_AT = "widget_last_at"
 
-    private const val DEFAULT_SERVER_URL = "ws://192.168.1.71:23234/bandkey"
     private const val DEFAULT_DEVICE_NAME = "我的手机"
 
     data class Config(
@@ -54,7 +53,7 @@ object BackgroundUnlock {
             mode = mode,
             serverUrl = prefs.getString(KEY_SERVER_URL, null)
                 ?.takeIf { it.isNotBlank() }
-                ?: DEFAULT_SERVER_URL,
+                .orEmpty(),
             deviceName = prefs.getString("device_name", null)
                 ?.takeIf { it.isNotBlank() }
                 ?: DEFAULT_DEVICE_NAME
@@ -153,16 +152,12 @@ object BackgroundUnlock {
             if (hasBlePermissions(context)) {
                 attempts += Attempt("蓝牙 LE") { BleTransport(context) }
             }
-            if (!host.isNullOrBlank()) {
-                attempts += Attempt("局域网 TCP") { LanTransport(host) }
-            }
+            attempts += Attempt("局域网 TCP") { LanTransport(host) }
         } else {
             if (config.serverUrl.isNotBlank()) {
                 attempts += Attempt("局域网 WebSocket") { WebSocketTransport(config.serverUrl) }
             }
-            if (!host.isNullOrBlank()) {
-                attempts += Attempt("局域网 TCP") { LanTransport(host) }
-            }
+            attempts += Attempt("局域网 TCP") { LanTransport(host) }
         }
         return attempts
     }

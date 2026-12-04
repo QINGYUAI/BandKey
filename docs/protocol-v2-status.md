@@ -1,9 +1,9 @@
-# BandKey 协议 v2：状态查询与最终解锁回执
+# BandKey 状态查询与最终解锁回执
 
-> 适用版本：`1.8.9` · [文档索引](README.md) · [通信协议](protocol.md) ·
+> 适用版本：`1.9.0` · [文档索引](README.md) · [通信协议](protocol.md) ·
 > [安全模型](security.md)
 
-协议 v2 修正了两个状态语义：
+协议 v2 修正的两个状态语义在当前 v3 中保持不变：
 
 1. 手机不能把本地配对记录当作电脑已就绪，必须通过 `status` 查询真实状态。
 2. `unlock_result` 只表示请求已验签并投递，最终是否登录成功必须通过 `unlock_status` 查询。
@@ -22,8 +22,8 @@
 {
   "type": "status_result",
   "payload": {
-    "protocolVersion": 2,
-    "serverVersion": "1.8.9",
+    "protocolVersion": 3,
+    "serverVersion": "1.9.0",
     "pcName": "DESKTOP-ABC",
     "online": true,
     "paired": true,
@@ -42,7 +42,7 @@
 
 | 字段 | 含义 |
 | --- | --- |
-| `protocolVersion` | 服务端协议版本，手机低于 2 时提示升级电脑端 |
+| `protocolVersion` | 服务端协议版本；当前为 3，状态语义至少需要 2 |
 | `pcName` | Windows 计算机名，用于手机端展示真实目标 |
 | `paired` | 当前 `deviceId` 是否仍存在于电脑设备列表 |
 | `revoked` | 请求携带了 `deviceId` 但电脑已删除该设备 |
@@ -122,7 +122,8 @@ CP 同时把最终结果原子写入 `C:\ProgramData\BandKey\outcomes\<requestId
 
 ## 旧版服务兼容
 
-v1.7.0 及更早版本不认识 `status`，会返回：
+新配对需要协议 v3，但已经配对的设备仍可查询支持 v2 的服务。v1.7.0 及更早版本
+不认识 `status`，会返回：
 
 ```json
 {

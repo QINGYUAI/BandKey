@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """BandKey 安全加固回归测试。
 
-覆盖：配对 PIN 锁定、时间戳容错、设备库损坏恢复、备份文件生成。
+覆盖：配对电脑身份签名/指纹、配对 PIN 锁定、时间戳容错、设备库损坏恢复、
+备份文件生成和凭据包 fail-closed。
 依赖：pip install websockets cryptography
 """
 import asyncio
 import base64
 import json
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -22,10 +24,19 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 import websockets
 
+from pairing_protocol import verify_pair_challenge, verify_pair_success
+
 
 ROOT = Path(__file__).resolve().parent.parent
-DOTNET = Path(os.environ["USERPROFILE"]) / ".dotnet" / "dotnet.exe"
-SERVICE_DLL = ROOT / "windows" / "BandKeyService" / "bin" / "Release" / "net8.0" / "BandKeyService.dll"
+DOTNET_CANDIDATES = [
+    Path.home() / ".dotnet10" / "dotnet.exe",
+    Path.home() / ".dotnet" / "dotnet.exe",
+]
+SYSTEM_DOTNET = shutil.which("dotnet")
+if SYSTEM_DOTNET:
+    DOTNET_CANDIDATES.append(Path(SYSTEM_DOTNET))
+DOTNET = next((path for path in DOTNET_CANDIDATES if path.exists()), DOTNET_CANDIDATES[0])
+SERVICE_DLL = ROOT / "windows" / "BandKeyService" / "bin" / "Release" / "net10.0" / "BandKeyService.dll"
 PIN = "123456"
 
 
@@ -171,30 +182,94 @@ def test_rejects_shared_data_directory(
     assert "ACL" in output, output
 
 
+def test_rejects_reparse_data_directory(
+    temp: Path,
+    port: int,
+    pipe_suffix: str,
+    lan_tcp_port: int,
+    lan_udp_port: int,
+) -> None:
+    target = temp / "reparse_target"
+    target.mkdir()
+    link = temp / "bandkey_reparse_link"
+    created = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if created.returncode != 0:
+        raise AssertionError(f"无法创建目录联接：{created.stdout}{created.stderr}")
+
+    try:
+        process = start_service(
+            port,
+            link / "devices.json",
+            pipe_suffix + "_reparse",
+            lan_tcp_port,
+            lan_udp_port,
+        )
+        try:
+            output, _ = process.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            stop_service(process)
+            raise AssertionError("服务未拒绝重解析点数据目录，且仍在运行")
+
+        assert process.returncode != 0, "服务不应在重解析点目录上启动"
+        assert "重解析点" in output, output
+    finally:
+        subprocess.run(
+            ["cmd", "/c", "rmdir", str(link)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
+
 async def send(ws, message: dict) -> dict:
     await ws.send(json.dumps(message))
     return json.loads(await ws.recv())
 
 
 async def pair(ws, key, pin: str) -> dict:
+    client_nonce = uuid.uuid4().hex
+    client_public_key = public_spki_b64(key)
     challenge = await send(
         ws,
         {
             "type": "pair_request",
             "payload": {
                 "deviceName": "安全回归设备",
-                "devicePublicKey": public_spki_b64(key),
+                "devicePublicKey": client_public_key,
+                "clientNonce": client_nonce,
             },
         },
     )
     assert challenge["type"] == "pair_challenge", challenge
-    return await send(
+    server_public_key = verify_pair_challenge(
+        challenge["payload"],
+        client_nonce,
+        client_public_key,
+    )
+    result = await send(
         ws,
         {
             "type": "pair_confirm",
             "payload": {"pairingId": challenge["payload"]["pairingId"], "pin": pin},
         },
     )
+    if result.get("type") == "pair_success":
+        payload = result["payload"]
+        verify_pair_success(
+            payload,
+            challenge["payload"]["pairingId"],
+            client_nonce,
+            payload["deviceId"],
+            server_public_key,
+        )
+    return result
 
 
 async def test_pairing_requires_window(url: str) -> None:
@@ -207,10 +282,27 @@ async def test_pairing_requires_window(url: str) -> None:
                 "payload": {
                     "deviceName": "未开启配对模式",
                     "devicePublicKey": public_spki_b64(key),
+                    "clientNonce": uuid.uuid4().hex,
                 },
             },
         )
         assert result["payload"]["code"] == "pairing_closed", result
+
+
+async def test_pairing_rejects_missing_nonce(url: str) -> None:
+    key = ec.generate_private_key(ec.SECP256R1())
+    async with websockets.connect(url) as ws:
+        result = await send(
+            ws,
+            {
+                "type": "pair_request",
+                "payload": {
+                    "deviceName": "旧版客户端",
+                    "devicePublicKey": public_spki_b64(key),
+                },
+            },
+        )
+        assert result["payload"]["code"] == "pairing_upgrade_required", result
 
 
 async def test_websocket_message_limit(url: str) -> None:
@@ -239,8 +331,81 @@ def test_lan_message_limit(port: int) -> None:
         assert remaining == b"", "LAN 超长无换行消息未触发断连"
 
 
-async def test_pairing_lock(url: str) -> None:
+def test_lan_source_connection_limit(port: int) -> None:
+    sockets: list[socket.socket] = []
+    try:
+        for _ in range(4):
+            sockets.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+
+        rejected = socket.create_connection(("127.0.0.1", port), timeout=5)
+        rejected.settimeout(3)
+        try:
+            assert rejected.recv(1) == b"", "第 5 个同源 LAN 连接未被拒绝"
+        finally:
+            rejected.close()
+
+        sockets.pop().close()
+        time.sleep(0.2)
+
+        recovered = socket.create_connection(("127.0.0.1", port), timeout=5)
+        try:
+            recovered.sendall(
+                b'{"type":"status","payload":{}}\n'
+            )
+            response = recovered.recv(4096)
+            assert b'"status_result"' in response, response
+        finally:
+            recovered.close()
+    finally:
+        for sock in sockets:
+            sock.close()
+
+
+def test_credential_bundle(port: int, data_dir: Path) -> None:
+    username = "AUDIT\\bundle-test"
+    password = "BandKey-Bundle-Test-Only"
+    result = post_json(
+        port,
+        "/credential",
+        {"username": username, "password": password},
+    )
+    assert result.get("ok") is True, result
+
+    bundle = data_dir / "credential.bundle"
+    legacy_username = data_dir / "username.txt"
+    legacy_credential = data_dir / "credential.dat"
+    assert bundle.exists() and bundle.stat().st_size > 0, "未生成凭据单文件"
+    assert legacy_username.exists(), "未生成兼容用户名文件"
+    assert legacy_credential.exists(), "未生成兼容凭据文件"
+    assert password.encode("utf-16le") not in bundle.read_bytes(), "凭据包包含明文密码"
+    assert password.encode("utf-16le") not in legacy_credential.read_bytes(), "旧凭据包含明文密码"
+    assert get_json(port, "/status")["credentialSet"] is True
+
+    username_backup = data_dir / "username.txt.bundle-test"
+    credential_backup = data_dir / "credential.dat.bundle-test"
+    legacy_username.replace(username_backup)
+    legacy_credential.replace(credential_backup)
+    try:
+        assert get_json(port, "/status")["credentialSet"] is True, "单文件凭据不可用"
+
+        bundle.write_bytes(b"corrupt credential bundle")
+        assert get_json(port, "/status")["credentialSet"] is False, "损坏的凭据包未 fail closed"
+
+        bundle.unlink()
+        username_backup.replace(legacy_username)
+        credential_backup.replace(legacy_credential)
+        assert get_json(port, "/status")["credentialSet"] is True, "旧格式凭据回退失败"
+    finally:
+        if username_backup.exists():
+            username_backup.replace(legacy_username)
+        if credential_backup.exists():
+            credential_backup.replace(legacy_credential)
+
+
+async def test_pairing_lock(url: str) -> str:
     key = ec.generate_private_key(ec.SECP256R1())
+    client_nonce = uuid.uuid4().hex
+    client_public_key = public_spki_b64(key)
     async with websockets.connect(url) as ws:
         challenge = await send(
             ws,
@@ -248,10 +413,18 @@ async def test_pairing_lock(url: str) -> None:
                 "type": "pair_request",
                 "payload": {
                     "deviceName": "锁定测试",
-                    "devicePublicKey": public_spki_b64(key),
+                    "devicePublicKey": client_public_key,
+                    "clientNonce": client_nonce,
                 },
             },
         )
+        assert challenge["type"] == "pair_challenge", challenge
+        server_public_key = verify_pair_challenge(
+            challenge["payload"],
+            client_nonce,
+            client_public_key,
+        )
+        fingerprint = challenge["payload"]["serverFingerprint"]
         pairing_id = challenge["payload"]["pairingId"]
         for attempt in range(1, 6):
             result = await send(
@@ -272,6 +445,32 @@ async def test_pairing_lock(url: str) -> None:
             },
         )
         assert result["payload"]["code"] == "unknown_pairing", result
+        assert verify_pair_challenge(
+            challenge["payload"],
+            client_nonce,
+            client_public_key,
+        ) == server_public_key
+        return fingerprint
+
+
+async def test_server_identity_persists(url: str, expected_fingerprint: str) -> None:
+    key = ec.generate_private_key(ec.SECP256R1())
+    client_nonce = uuid.uuid4().hex
+    client_public_key = public_spki_b64(key)
+    async with websockets.connect(url) as ws:
+        challenge = await send(
+            ws,
+            {
+                "type": "pair_request",
+                "payload": {
+                    "deviceName": "身份持久化测试",
+                    "devicePublicKey": client_public_key,
+                    "clientNonce": client_nonce,
+                },
+            },
+        )
+        verify_pair_challenge(challenge["payload"], client_nonce, client_public_key)
+        assert challenge["payload"]["serverFingerprint"] == expected_fingerprint
 
 
 async def test_timestamps(url: str) -> None:
@@ -340,6 +539,7 @@ async def test_pairing_request_rate_limit(url: str) -> None:
                     "payload": {
                         "deviceName": f"速率测试 {index}",
                         "devicePublicKey": public_spki_b64(key),
+                        "clientNonce": uuid.uuid4().hex,
                     },
                 },
             )
@@ -353,6 +553,7 @@ async def test_pairing_request_rate_limit(url: str) -> None:
                 "payload": {
                     "deviceName": "速率限制",
                     "devicePublicKey": public_spki_b64(key),
+                    "clientNonce": uuid.uuid4().hex,
                 },
             },
         )
@@ -386,14 +587,23 @@ def main() -> None:
                 lan_tcp_port,
                 lan_udp_port,
             )
+            test_rejects_reparse_data_directory(
+                temp,
+                port,
+                pipe_suffix,
+                lan_tcp_port,
+                lan_udp_port,
+            )
             process = start_service(port, config, pipe_suffix, lan_tcp_port, lan_udp_port)
             wait_health(port, process)
 
             asyncio.run(test_pairing_requires_window(url))
             asyncio.run(test_websocket_message_limit(url))
             test_lan_message_limit(lan_tcp_port)
+            test_lan_source_connection_limit(lan_tcp_port)
             open_pairing(port)
-            asyncio.run(test_pairing_lock(url))
+            asyncio.run(test_pairing_rejects_missing_nonce(url))
+            identity_fingerprint = asyncio.run(test_pairing_lock(url))
             asyncio.run(test_timestamps(url))
             asyncio.run(add_second_device(url))
             asyncio.run(test_pairing_request_rate_limit(url))
@@ -401,6 +611,8 @@ def main() -> None:
             devices = get_json(port, "/devices")
             assert len(devices) == 2, devices
             assert (temp / "devices.json.bak").exists(), "第二次保存后未生成备份"
+            assert (temp / "server-identity.dat").exists(), "未生成电脑身份密钥"
+            test_credential_bundle(port, temp)
 
             stop_service(process)
             process = None
@@ -412,6 +624,8 @@ def main() -> None:
             assert len(recovered) == 1, recovered
             assert json.loads(config.read_text(encoding="utf-8"))["Devices"], "主文件未修复"
             assert not (temp / "devices.json.tmp").exists(), "残留临时文件"
+            open_pairing(port)
+            asyncio.run(test_server_identity_persists(url, identity_fingerprint))
 
             print("security_regression: PASS")
         finally:

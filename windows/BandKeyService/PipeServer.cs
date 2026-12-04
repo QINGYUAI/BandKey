@@ -512,7 +512,7 @@ public sealed class PipeServer : IAsyncDisposable
 
                 case "OPEN_PAIRING":
                 {
-                    var result = _pairing.OpenWindow();
+                    var result = _pairing.OpenWindow(trustedLocal: true);
                     await WriteTrayJsonAsync(writer, new
                     {
                         @event = "PAIRING_MODE",

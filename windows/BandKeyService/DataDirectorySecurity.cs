@@ -18,6 +18,7 @@ public static class DataDirectorySecurity
                 "或使用 %TEMP%\\bandkey_* 目录进行开发测试。");
         }
 
+        var existed = Directory.Exists(directory);
         Directory.CreateDirectory(directory);
 
         using var identity = WindowsIdentity.GetCurrent();
@@ -30,6 +31,11 @@ public static class DataDirectorySecurity
             new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
             administratorsSid
         };
+
+        if (existed)
+        {
+            ValidateExistingTree(directory, allowedSids);
+        }
 
         ProtectDirectory(directory, allowedSids);
 
@@ -59,7 +65,7 @@ public static class DataDirectorySecurity
         var outcomesDirectory = Path.Combine(directory, "outcomes");
         if (!Directory.Exists(outcomesDirectory))
         {
-            return;
+            Directory.CreateDirectory(outcomesDirectory);
         }
 
         var outcomesOptions = new EnumerationOptions
@@ -95,6 +101,65 @@ public static class DataDirectorySecurity
                && leafName.StartsWith("bandkey_", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static void ValidateExistingTree(
+        string directory,
+        HashSet<SecurityIdentifier> allowedSids)
+    {
+        var root = new DirectoryInfo(directory);
+        ValidateOwner(root, allowedSids);
+
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = false,
+            IgnoreInaccessible = false,
+            AttributesToSkip = 0
+        };
+
+        foreach (var entry in root.EnumerateFileSystemInfos("*", options))
+        {
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new UnauthorizedAccessException(
+                    $"数据目录包含重解析点，拒绝加载或修改：{entry.FullName}");
+            }
+
+            ValidateOwner(entry, allowedSids);
+            if (entry is DirectoryInfo childDirectory)
+            {
+                ValidateExistingTree(childDirectory.FullName, allowedSids);
+            }
+        }
+    }
+
+    private static void ValidateOwner(
+        FileSystemInfo entry,
+        HashSet<SecurityIdentifier> allowedSids)
+    {
+        if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            throw new UnauthorizedAccessException(
+                $"数据目录包含重解析点，拒绝加载或修改：{entry.FullName}");
+        }
+
+        FileSystemSecurity security = entry switch
+        {
+            DirectoryInfo directory =>
+                directory.GetAccessControl(AccessControlSections.Owner),
+            FileInfo file =>
+                file.GetAccessControl(AccessControlSections.Owner),
+            _ => throw new UnauthorizedAccessException(
+                $"无法校验数据目录项所有者：{entry.FullName}")
+        };
+
+        var owner = security.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+        if (owner is null || !allowedSids.Contains(owner))
+        {
+            throw new UnauthorizedAccessException(
+                $"数据目录项所有者不受信任：{entry.FullName} ({owner?.Value ?? "unknown"})。" +
+                "请使用安装程序重新设置数据目录所有者。");
+        }
+    }
+
     private static void ProtectKnownFiles(string directory, HashSet<SecurityIdentifier> allowedSids)
     {
         foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly))
@@ -110,6 +175,8 @@ public static class DataDirectorySecurity
     {
         return string.Equals(fileName, "devices.json", StringComparison.OrdinalIgnoreCase)
                || string.Equals(fileName, "devices.json.bak", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(fileName, "server-identity.dat", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(fileName, "credential.bundle", StringComparison.OrdinalIgnoreCase)
                || string.Equals(fileName, "username.txt", StringComparison.OrdinalIgnoreCase)
                || string.Equals(fileName, "credential.dat", StringComparison.OrdinalIgnoreCase)
                || string.Equals(fileName, "service.log", StringComparison.OrdinalIgnoreCase)
@@ -118,6 +185,10 @@ public static class DataDirectorySecurity
                || (fileName.StartsWith("devices.json.", StringComparison.OrdinalIgnoreCase)
                    && fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
                || (fileName.StartsWith("credential.dat.", StringComparison.OrdinalIgnoreCase)
+                   && fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+               || (fileName.StartsWith("credential.bundle.", StringComparison.OrdinalIgnoreCase)
+                   && fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+               || (fileName.StartsWith("server-identity.dat.", StringComparison.OrdinalIgnoreCase)
                    && fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
                || (fileName.StartsWith("username.txt.", StringComparison.OrdinalIgnoreCase)
                    && fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
@@ -142,6 +213,7 @@ public static class DataDirectorySecurity
         }
 
         directory.SetAccessControl(security);
+        ValidateOwner(directory, allowedSids);
         VerifyRules(directory.GetAccessControl(AccessControlSections.Access), allowedSids);
     }
 
@@ -162,6 +234,7 @@ public static class DataDirectorySecurity
         }
 
         file.SetAccessControl(security);
+        ValidateOwner(file, allowedSids);
         VerifyRules(file.GetAccessControl(AccessControlSections.Access), allowedSids);
     }
 

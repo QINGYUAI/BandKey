@@ -140,7 +140,7 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
             BandKeyTheme {
                 BandKeyScreen(
                     initialMode = savedMode,
-                    initialUrl = savedUrl ?: "ws://192.168.1.71:23234/bandkey",
+                    initialUrl = savedUrl.orEmpty(),
                     initialDeviceName = savedDeviceName,
                     initialUnlockChannel = savedUnlockChannel,
                     initialNfcAutoUnlock = savedNfcAutoUnlock,
@@ -400,6 +400,8 @@ private fun BandKeyScreen(
     var deviceId by remember { mutableStateOf("") }
     var pairedAt by remember { mutableStateOf(0L) }
     var pairingId by remember { mutableStateOf<String?>(null) }
+    var pairingChallenge by remember { mutableStateOf<PairingChallenge?>(null) }
+    var fingerprintConfirmed by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
     var pairError by remember { mutableStateOf<String?>(null) }
     var pairingRemaining by remember { mutableStateOf(300) }
@@ -482,6 +484,7 @@ private fun BandKeyScreen(
         }
         if (pairingRemaining <= 0) {
             pairingId = null
+            pairingChallenge = null
             pairError = "PIN 已过期，请重新发送配对请求"
             return@LaunchedEffect
         }
@@ -492,6 +495,7 @@ private fun BandKeyScreen(
         }
         if (pairingRemaining == 0 && pairingId != null) {
             pairingId = null
+            pairingChallenge = null
             pairError = "PIN 已过期，请重新发送配对请求"
             status = "配对 PIN 已过期"
         }
@@ -503,8 +507,10 @@ private fun BandKeyScreen(
     ) {
         val primary = if (mode == "ble") {
             ProtocolClient(BleTransport(context))
-        } else {
+        } else if (serverUrl.isNotBlank()) {
             ProtocolClient(WebSocketTransport(serverUrl))
+        } else {
+            ProtocolClient(LanTransport())
         }
 
         try {
@@ -655,6 +661,8 @@ private fun BandKeyScreen(
         uiError = null
         pinInput = ""
         pairingId = null
+        pairingChallenge = null
+        fingerprintConfirmed = false
         pairingRemaining = 300
         activeChannel = null
 
@@ -665,15 +673,16 @@ private fun BandKeyScreen(
                 val deviceInstallId = withContext(Dispatchers.IO) { pairingStore.installId() }
                 runWithTransport { client ->
                     val pair = Crypto.generateKeyPair()
-                    val id = client.pairChallenge(
+                    val challenge = client.pairChallenge(
                         pair,
                         deviceName.ifBlank { "我的手机" },
                         deviceInstallId
                     )
                     keyPair = pair
-                    pairingId = id
+                    pairingChallenge = challenge
+                    pairingId = challenge.pairingId
                     pairingRemaining = 300
-                    status = "已发送配对请求，请在电脑托盘查看 PIN"
+                    status = "请核对手机与电脑托盘显示的身份指纹，再输入 PIN"
                 }
             } catch (e: Exception) {
                 val mapped = pairingError(e.message.orEmpty())
@@ -701,6 +710,8 @@ private fun BandKeyScreen(
         }
         showPairing = false
         pairingId = null
+        pairingChallenge = null
+        fingerprintConfirmed = false
         pinInput = ""
         pairError = null
         pairingRemaining = 300
@@ -709,8 +720,17 @@ private fun BandKeyScreen(
     fun confirmPairing() {
         val id = pairingId ?: return
         val pair = keyPair
+        val challenge = pairingChallenge
         if (pair == null || pinInput.length != 6) {
             pairError = "请输入完整的 6 位配对 PIN"
+            return
+        }
+        if (challenge == null || challenge.pairingId != id) {
+            pairError = "配对挑战已失效，请重新发送配对请求"
+            return
+        }
+        if (!fingerprintConfirmed) {
+            pairError = "请先核对电脑托盘与手机显示的电脑身份指纹"
             return
         }
         if (busy) {
@@ -726,7 +746,7 @@ private fun BandKeyScreen(
             status = "正在确认配对…"
             try {
                 runWithTransport { client ->
-                    val devId = client.pairConfirm(id, pinInput)
+                    val devId = client.pairConfirm(challenge, pinInput)
                     val statusAttempt = runCatching {
                         client.serverStatus(devId).getJSONObject("payload")
                     }
@@ -739,11 +759,15 @@ private fun BandKeyScreen(
                         deviceName = deviceName.ifBlank { "我的手机" },
                         privateKey = pair.private.encoded,
                         publicKey = pair.public.encoded,
-                        pairedAt = at
+                        pairedAt = at,
+                        serverPublicKey = challenge.serverPublicKey,
+                        serverFingerprint = challenge.serverFingerprint
                     )
                     withContext(Dispatchers.IO) { pairingStore.save(record) }
                     BandKeyWidgetProvider.refresh(context)
                     pairingId = null
+                    pairingChallenge = null
+                    fingerprintConfirmed = false
                     pinInput = ""
                     showPairing = false
                     tab = MainTab.UNLOCK
@@ -762,6 +786,16 @@ private fun BandKeyScreen(
                 status = mapped
                 if (raw.contains("pairing_expired") || raw.contains("unknown_pairing")) {
                     pairingId = null
+                    pairingChallenge = null
+                    fingerprintConfirmed = false
+                } else if (
+                    raw.contains("pairing_upgrade_required") ||
+                    raw.contains("pairing_server_signature_invalid") ||
+                    raw.contains("pairing_fingerprint_invalid")
+                ) {
+                    pairingId = null
+                    pairingChallenge = null
+                    fingerprintConfirmed = false
                 }
             } finally {
                 busy = false
@@ -1053,6 +1087,8 @@ private fun BandKeyScreen(
                 deviceId = ""
                 pairedAt = 0L
                 pairingId = null
+                pairingChallenge = null
+                fingerprintConfirmed = false
                 pinInput = ""
                 pcStatus = PcStatus()
                 activeChannel = null
@@ -1501,11 +1537,14 @@ private fun BandKeyScreen(
                     mode = mode,
                     activeChannel = activeChannel,
                     pairingId = pairingId,
+                    serverFingerprint = pairingChallenge?.serverFingerprint,
+                    fingerprintConfirmed = fingerprintConfirmed,
                     pinInput = pinInput,
                     pairError = pairError,
                     remainingSeconds = pairingRemaining,
                     busy = busy,
                     status = status,
+                    onFingerprintConfirmedChange = { fingerprintConfirmed = it },
                     onPinChange = { pinInput = it },
                     onConfirm = { confirmPairing() },
                     onResend = { startPairing() },
@@ -2627,7 +2666,7 @@ private fun SettingsScreen(
     var updateBusy by remember { mutableStateOf(false) }
     var updateDownloading by remember { mutableStateOf(false) }
     var updateProgress by remember { mutableStateOf(0) }
-    var downloadedApk by remember { mutableStateOf<File?>(null) }
+    var downloadedApk by remember { mutableStateOf<VerifiedApk?>(null) }
     var updateMessage by remember {
         mutableStateOf("可手动检查更新，App 启动时每 24 小时自动检查一次。")
     }
@@ -2695,7 +2734,7 @@ private fun SettingsScreen(
                 updateBusy = true
                 try {
                     var apk = downloadedApk
-                    if (apk == null || !apk.exists()) {
+                    if (apk == null || !apk.file.exists()) {
                         updateDownloading = true
                         updateProgress = 0
                         updateMessage = "正在下载 Android 安装包…"
@@ -2802,14 +2841,14 @@ private fun SettingsScreen(
                     value = serverUrl,
                     onValueChange = onUrlChange,
                     label = "WebSocket 地址",
-                    placeholder = "ws://192.168.1.71:23234/bandkey",
+                    placeholder = "ws://电脑IP:23234/bandkey",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     trailingText = "EDIT",
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(10.dp))
                 StatusNote(
-                    text = "局域网回退会读取该地址中的电脑 IP，无需额外配置端口。",
+                    text = "留空时自动通过 UDP 发现电脑；也可填写 WebSocket 地址指定连接目标。",
                     tone = Bk.Dim,
                     glyph = BkGlyph.LINK
                 )
@@ -3439,11 +3478,14 @@ private fun PairingOverlay(
     mode: String,
     activeChannel: String?,
     pairingId: String?,
+    serverFingerprint: String?,
+    fingerprintConfirmed: Boolean,
     pinInput: String,
     pairError: String?,
     remainingSeconds: Int,
     busy: Boolean,
     status: String,
+    onFingerprintConfirmedChange: (Boolean) -> Unit,
     onPinChange: (String) -> Unit,
     onConfirm: () -> Unit,
     onResend: () -> Unit,
@@ -3583,7 +3625,7 @@ private fun PairingOverlay(
                 Spacer(Modifier.height(13.dp))
                 StatusNote(
                     text = pairError ?: when {
-                        pairingId != null -> "已发送配对请求，请在电脑托盘查看本次 PIN。"
+                        pairingId != null -> "请在电脑托盘核对身份指纹和本次 PIN。"
                         busy -> "正在建立加密通道，请稍候…"
                         else -> status
                     },
@@ -3598,6 +3640,56 @@ private fun PairingOverlay(
                         else -> BkGlyph.BLUETOOTH
                     }
                 )
+
+                if (!serverFingerprint.isNullOrBlank()) {
+                    Spacer(Modifier.height(14.dp))
+                    TechCard(modifier = Modifier.fillMaxWidth(), padding = 13.dp) {
+                        Column {
+                            Text(
+                                text = "电脑身份指纹",
+                                color = Bk.Muted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = serverFingerprint,
+                                color = Bk.Mint,
+                                fontSize = 17.sp,
+                                lineHeight = 23.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "我已核对电脑托盘与本机指纹完全一致",
+                                    color = Bk.Text,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Switch(
+                                    checked = fingerprintConfirmed,
+                                    onCheckedChange = onFingerprintConfirmedChange,
+                                    enabled = pairingId != null && !busy,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Bk.Background,
+                                        checkedTrackColor = Bk.Mint,
+                                        uncheckedThumbColor = Bk.Muted,
+                                        uncheckedTrackColor = Bk.Surface2,
+                                        uncheckedBorderColor = Bk.LineStrong
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Spacer(Modifier.height(18.dp))
                 SectionLabel(text = "配对 PIN", trailing = "6 DIGITS")
@@ -3638,7 +3730,10 @@ private fun PairingOverlay(
                         else -> "确认配对"
                     },
                     secondaryText = "配对后本机可解锁电脑",
-                    enabled = pinInput.length == 6 && pairingId != null && !busy,
+                    enabled = pinInput.length == 6 &&
+                        pairingId != null &&
+                        fingerprintConfirmed &&
+                        !busy,
                     busy = busy,
                     glyph = BkGlyph.CHECK,
                     onClick = onConfirm,
@@ -4302,6 +4397,12 @@ private fun NfcKeyDeleteOverlay(
 }
 
 private fun pairingError(raw: String): String = when {
+    raw.contains("pairing_upgrade_required") ->
+        "手机或电脑端版本过旧，请把两端都升级到支持电脑身份指纹的新版后重新配对"
+    raw.contains("pairing_fingerprint_invalid") ->
+        "电脑身份指纹不一致，配对已中止；请检查是否连接到了正确的电脑"
+    raw.contains("pairing_server_signature_invalid") ->
+        "电脑身份签名验证失败，配对已中止；请检查网络环境后重试"
     raw.contains("pairing_closed") -> "请先在电脑托盘选择“配对新设备”，再回到手机重试"
     raw.contains("pairing_rate_limited") -> "配对请求过于频繁，请稍等几分钟后重试"
     raw.contains("pairing_busy") -> "电脑已有其他配对请求，请在托盘重新开启配对模式"

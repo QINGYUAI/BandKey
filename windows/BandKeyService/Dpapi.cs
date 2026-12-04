@@ -16,6 +16,16 @@ public static class Dpapi
         uint dwFlags,
         out DataBlob pDataOut);
 
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CryptUnprotectData(
+        ref DataBlob pDataIn,
+        IntPtr ppszDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DataBlob pDataOut);
+
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr hMem);
 
@@ -51,7 +61,48 @@ public static class Dpapi
         }
         finally
         {
+            ZeroMemory(input.pbData, data.Length);
             Marshal.FreeHGlobal(input.pbData);
+        }
+    }
+
+    public static byte[] Unprotect(byte[] data)
+    {
+        var input = new DataBlob { cbData = data.Length, pbData = Marshal.AllocHGlobal(data.Length) };
+        try
+        {
+            Marshal.Copy(data, 0, input.pbData, data.Length);
+            if (!CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero,
+                    CryptProtectLocalMachine, out var output))
+            {
+                throw new InvalidOperationException(
+                    $"CryptUnprotectData 失败，错误码 {Marshal.GetLastWin32Error()}");
+            }
+
+            try
+            {
+                var result = new byte[output.cbData];
+                Marshal.Copy(output.pbData, result, 0, output.cbData);
+                return result;
+            }
+            finally
+            {
+                ZeroMemory(output.pbData, output.cbData);
+                LocalFree(output.pbData);
+            }
+        }
+        finally
+        {
+            ZeroMemory(input.pbData, data.Length);
+            Marshal.FreeHGlobal(input.pbData);
+        }
+    }
+
+    private static void ZeroMemory(IntPtr pointer, int length)
+    {
+        for (var index = 0; index < length; index++)
+        {
+            Marshal.WriteByte(pointer, index, 0);
         }
     }
 }

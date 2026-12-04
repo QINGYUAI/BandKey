@@ -18,6 +18,8 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 import websockets
 
+from pairing_protocol import server_fingerprint, verify_pair_challenge, verify_pair_success
+
 
 def load_or_create_key(path: str):
     if path and os.path.exists(path):
@@ -76,16 +78,29 @@ async def main() -> None:
     args = ap.parse_args()
 
     key = load_or_create_key(args.keyfile)
+    client_public_key = public_spki_b64(key)
+    client_nonce = uuid.uuid4().hex
 
     async with websockets.connect(args.url) as ws:
         await ws.send(json.dumps({
             "type": "pair_request",
-            "payload": {"deviceName": "模拟手机", "devicePublicKey": public_spki_b64(key)},
+            "payload": {
+                "deviceName": "模拟手机",
+                "devicePublicKey": client_public_key,
+                "clientNonce": client_nonce,
+            },
         }))
         challenge = json.loads(await ws.recv())
         print("pair_challenge:", json.dumps(challenge, ensure_ascii=False))
         assert challenge["type"] == "pair_challenge"
-        pairing_id = challenge["payload"]["pairingId"]
+        challenge_payload = challenge["payload"]
+        server_public_key = verify_pair_challenge(
+            challenge_payload,
+            client_nonce,
+            client_public_key,
+        )
+        print("server_fingerprint:", server_fingerprint(server_public_key))
+        pairing_id = challenge_payload["pairingId"]
         pin = args.pin
         if not pin:
             raise SystemExit("pair_challenge 不再回传 PIN；请通过 --pin 指定（PIN 显示在 PC 端）")
@@ -98,6 +113,13 @@ async def main() -> None:
         print("pair_success:", json.dumps(success, ensure_ascii=False))
         assert success["type"] == "pair_success"
         device_id = success["payload"]["deviceId"]
+        verify_pair_success(
+            success["payload"],
+            pairing_id,
+            client_nonce,
+            device_id,
+            server_public_key,
+        )
 
         await ws.send(json.dumps({
             "type": "status",
@@ -106,7 +128,7 @@ async def main() -> None:
         status = json.loads(await ws.recv())
         print("status_result:", json.dumps(status, ensure_ascii=False))
         assert status["type"] == "status_result"
-        assert status["payload"]["protocolVersion"] >= 2
+        assert status["payload"]["protocolVersion"] >= 3
         assert status["payload"]["paired"] is True
         assert status["payload"]["online"] is True
 

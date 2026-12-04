@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -17,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 
 data class UpdateCheckResult(
@@ -32,6 +34,11 @@ data class UpdateCheckResult(
     val hasUpdate: Boolean
         get() = compareVersions(latestVersion, currentVersion) > 0
 }
+
+data class VerifiedApk(
+    val file: File,
+    val sha256: String
+)
 
 private fun compareVersions(left: String, right: String): Int {
     val leftParts = versionParts(left)
@@ -69,6 +76,9 @@ object UpdateManager {
     private const val PREFS = "bandkey"
     private const val KEY_LAST_CHECK = "last_update_check"
     private const val CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
+    private const val MAX_RELEASE_JSON_BYTES = 2L * 1024L * 1024L
+    private const val MAX_CHECKSUMS_BYTES = 64L * 1024L
+    private const val MAX_APK_BYTES = 512L * 1024L * 1024L
 
     @Volatile
     var latestCheck: UpdateCheckResult? = null
@@ -89,7 +99,6 @@ object UpdateManager {
 
         val json = try {
             http.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     val reason = when (response.code) {
                         404 -> "无法访问 GitHub 仓库（404），请确认仓库已公开"
@@ -98,6 +107,11 @@ object UpdateManager {
                     }
                     throw UpdateCheckException(reason)
                 }
+                val body = readBodyLimited(
+                    response,
+                    MAX_RELEASE_JSON_BYTES,
+                    "Release 信息"
+                )
                 JSONObject(body)
             }
         } catch (error: UpdateCheckException) {
@@ -182,7 +196,7 @@ object UpdateManager {
         context: Context,
         check: UpdateCheckResult,
         onProgress: (Int) -> Unit
-    ): File = withContext(Dispatchers.IO) {
+    ): VerifiedApk = withContext(Dispatchers.IO) {
         val apkUrl = check.apkUrl
             ?: throw UpdateCheckException("最新版本未提供 Android 安装包")
         val checksumsUrl = check.checksumsUrl
@@ -209,6 +223,11 @@ object UpdateManager {
                 }
                 val body = response.body
                     ?: throw UpdateCheckException("下载响应为空")
+                if (check.apkSize > MAX_APK_BYTES ||
+                    body.contentLength() > MAX_APK_BYTES
+                ) {
+                    throw UpdateCheckException("安装包超过允许的最大下载大小")
+                }
                 val total = body.contentLength().takeIf { it > 0 } ?: check.apkSize
                 var received = 0L
                 var lastPercent = -1
@@ -219,6 +238,9 @@ object UpdateManager {
                             val read = input.read(buffer)
                             if (read <= 0) {
                                 break
+                            }
+                            if (received + read > MAX_APK_BYTES) {
+                                throw UpdateCheckException("安装包超过允许的最大下载大小")
                             }
                             output.write(buffer, 0, read)
                             received += read
@@ -236,6 +258,9 @@ object UpdateManager {
                 }
             }
 
+            if (check.apkSize > 0 && temporary.length() != check.apkSize) {
+                throw UpdateCheckException("安装包大小与 Release 信息不一致")
+            }
             val expected = readExpectedChecksum(checksumsUrl, apkName)
             val actual = sha256(temporary)
             if (!expected.equals(actual, ignoreCase = true)) {
@@ -252,15 +277,18 @@ object UpdateManager {
                 temporary.delete()
             }
             onProgress(100)
-            target
+            VerifiedApk(target, actual)
         } catch (error: Exception) {
             runCatching { temporary.delete() }
             throw error
         }
     }
 
-    fun installApk(context: Context, apk: File): Boolean {
-        if (!apk.exists()) {
+    fun installApk(context: Context, apk: VerifiedApk): Boolean {
+        if (!apk.file.exists()) {
+            return false
+        }
+        if (!sha256(apk.file).equals(apk.sha256, ignoreCase = true)) {
             return false
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -279,7 +307,7 @@ object UpdateManager {
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
-            apk
+            apk.file
         )
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
@@ -313,7 +341,7 @@ object UpdateManager {
             if (!response.isSuccessful) {
                 throw UpdateCheckException("下载校验文件失败：HTTP ${response.code}")
             }
-            response.body?.string().orEmpty()
+            readBodyLimited(response, MAX_CHECKSUMS_BYTES, "SHA256SUMS.txt")
         }
         content.lineSequence().forEach { line ->
             val parts = line.trim().split(Regex("\\s+"))
@@ -326,6 +354,31 @@ object UpdateManager {
             }
         }
         throw UpdateCheckException("SHA256SUMS.txt 中找不到 $apkName")
+    }
+
+    private fun readBodyLimited(response: Response, limit: Long, label: String): String {
+        val body = response.body ?: throw UpdateCheckException("$label 响应为空")
+        if (body.contentLength() > limit) {
+            throw UpdateCheckException("$label 超过允许的大小")
+        }
+
+        body.byteStream().use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) {
+                    break
+                }
+                total += read
+                if (total > limit) {
+                    throw UpdateCheckException("$label 超过允许的大小")
+                }
+                output.write(buffer, 0, read)
+            }
+            return output.toString(Charsets.UTF_8.name())
+        }
     }
 
     private fun sha256(file: File): String {

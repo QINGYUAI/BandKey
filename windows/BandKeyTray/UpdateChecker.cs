@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace BandKeyTray;
@@ -40,6 +41,9 @@ internal static class UpdateChecker
 
     private const string LatestReleaseApi =
         "https://api.github.com/repos/QINGYUAI/BandKey/releases/latest";
+    private const long MaxInstallerBytes = 512L * 1024 * 1024;
+    private const long MaxReleaseMetadataBytes = 2L * 1024 * 1024;
+    private const long MaxChecksumsBytes = 64L * 1024;
 
     private static readonly HttpClient Http = CreateClient();
 
@@ -75,8 +79,12 @@ internal static class UpdateChecker
             throw new UpdateCheckException(reason);
         }
 
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        var metadata = await ReadLimitedBytesAsync(
+            response.Content,
+            MaxReleaseMetadataBytes,
+            "Release 信息",
+            cancellationToken);
+        using var document = JsonDocument.Parse(metadata);
         var root = document.RootElement;
 
         var tag = ReadString(root, "tag_name");
@@ -142,6 +150,12 @@ internal static class UpdateChecker
             throw new UpdateCheckException("该版本缺少 SHA256SUMS.txt，无法校验安装包");
         }
 
+        if (release.Installer.Size <= 0 || release.Installer.Size > MaxInstallerBytes)
+        {
+            throw new UpdateCheckException(
+                $"安装包大小异常：{release.Installer.Size} bytes");
+        }
+
         var directory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "BandKey",
@@ -180,6 +194,12 @@ internal static class UpdateChecker
                 int read;
                 while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
                 {
+                    if (received + read > MaxInstallerBytes
+                        || received + read > release.Installer.Size)
+                    {
+                        throw new UpdateCheckException("安装包下载大小超过发布元数据限制");
+                    }
+
                     await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                     received += read;
                     if (total <= 0)
@@ -203,10 +223,17 @@ internal static class UpdateChecker
                 release.Installer.Name,
                 cancellationToken);
             string actual;
-            await using (var file = File.OpenRead(temporaryPath))
+            await using (var file = new FileStream(
+                             temporaryPath,
+                             FileMode.Open,
+                             FileAccess.Read,
+                             FileShare.Read,
+                             128 * 1024,
+                             FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
                 actual = Convert.ToHexString(
                     await SHA256.HashDataAsync(file, cancellationToken));
+                AuthenticodeVerifier.RequireTrustedSignature(temporaryPath, "下载的安装包");
             }
 
             if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
@@ -215,7 +242,6 @@ internal static class UpdateChecker
                     $"安装包 SHA-256 校验失败（期望 {expected[..12]}…，实际 {actual[..12]}…）");
             }
 
-            AuthenticodeVerifier.RequireTrustedSignature(temporaryPath, "下载的安装包");
             File.Move(temporaryPath, finalPath, overwrite: true);
             progress?.Report(100);
             return new DownloadedInstaller(finalPath, actual);
@@ -248,11 +274,15 @@ internal static class UpdateChecker
         }
 
         string actual;
-        await using (var file = File.OpenRead(installer.Path))
-        {
-            actual = Convert.ToHexString(
-                await SHA256.HashDataAsync(file, cancellationToken));
-        }
+        await using var protectedFile = new FileStream(
+            installer.Path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            128 * 1024,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        actual = Convert.ToHexString(
+            await SHA256.HashDataAsync(protectedFile, cancellationToken));
 
         if (!string.Equals(installer.Sha256, actual, StringComparison.OrdinalIgnoreCase))
         {
@@ -335,7 +365,12 @@ internal static class UpdateChecker
                 $"下载校验文件失败：HTTP {(int)response.StatusCode}");
         }
 
-        var content = await response.Content.ReadAsStringAsync(cancellationToken);
+        var checksumBytes = await ReadLimitedBytesAsync(
+            response.Content,
+            MaxChecksumsBytes,
+            "SHA256SUMS.txt",
+            cancellationToken);
+        var content = Encoding.UTF8.GetString(checksumBytes);
         foreach (var line in content.Split('\n'))
         {
             var parts = line.Trim().Split(
@@ -358,6 +393,35 @@ internal static class UpdateChecker
         }
 
         throw new UpdateCheckException($"SHA256SUMS.txt 中找不到 {fileName}");
+    }
+
+    private static async Task<byte[]> ReadLimitedBytesAsync(
+        HttpContent content,
+        long limit,
+        string label,
+        CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is long length && length > limit)
+        {
+            throw new UpdateCheckException($"{label} 超过允许的大小");
+        }
+
+        await using var source = await content.ReadAsStreamAsync(cancellationToken);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        long total = 0;
+        int read;
+        while ((read = await source.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            total += read;
+            if (total > limit)
+            {
+                throw new UpdateCheckException($"{label} 超过允许的大小");
+            }
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
     }
 
     private static HttpClient CreateClient()

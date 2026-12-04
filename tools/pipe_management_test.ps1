@@ -12,8 +12,13 @@ function Get-FreeUdpPort {
 }
 
 $root = Split-Path -Parent $PSScriptRoot
-$dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
-$dll = Join-Path $root 'windows\BandKeyService\bin\Release\net8.0\BandKeyService.dll'
+$dotnet = @(
+    "$env:USERPROFILE\.dotnet10\dotnet.exe",
+    "$env:USERPROFILE\.dotnet\dotnet.exe"
+) | Where-Object { (Test-Path -LiteralPath $_) -and ((& $_ --list-sdks) -match '^10\.') } |
+    Select-Object -First 1
+if (-not $dotnet) { throw 'No .NET 10 SDK found.' }
+$dll = Join-Path $root 'windows\BandKeyService\bin\Release\net10.0\BandKeyService.dll'
 $suffix = '_test_' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $runDir = Join-Path $env:TEMP "bandkey_pipe_management$suffix"
 $cfg = Join-Path $runDir 'devices.json'

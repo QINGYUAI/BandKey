@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Windows.Devices.Bluetooth;
@@ -8,6 +9,15 @@ namespace BandKeyBle;
 
 public sealed class BleUnlockServer : IAsyncDisposable
 {
+    private const int MaxConnectedClients = 8;
+    private const int MaxClientQueues = 32;
+    private const int MaxPendingMessagesPerClient = 8;
+    private const int MaxConcurrentRpcCalls = 4;
+    private const int MaxMessagesPerWindow = 24;
+
+    private static readonly TimeSpan MessageWindow = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan ClientQueueIdle = TimeSpan.FromMinutes(5);
+
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
@@ -15,6 +25,10 @@ public sealed class BleUnlockServer : IAsyncDisposable
 
     private readonly Func<string, Task<string>>? _rpcHandler;
     private readonly MessageAssembler _assembler = new();
+    private readonly ConcurrentDictionary<string, ClientQueue> _clientQueues =
+        new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _rpcLimiter =
+        new(MaxConcurrentRpcCalls, MaxConcurrentRpcCalls);
     private readonly Action<string>? _log;
     private GattServiceProvider? _provider;
     private GattLocalCharacteristic? _tx;
@@ -179,9 +193,6 @@ public sealed class BleUnlockServer : IAsyncDisposable
             var value = new byte[request.Value.Length];
             DataReader.FromBuffer(request.Value).ReadBytes(value);
 
-            var key = args.Session?.DeviceId?.Id ?? "unknown";
-            var messages = _assembler.Append(key, value);
-            LastActivityUtc = DateTimeOffset.UtcNow;
             try
             {
                 request.Respond();
@@ -191,10 +202,26 @@ public sealed class BleUnlockServer : IAsyncDisposable
                 _log?.Invoke("respond failed: " + ex.Message);
             }
 
+            var key = args.Session?.DeviceId?.Id;
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                _log?.Invoke("BLE write ignored: missing session device id");
+                return;
+            }
+
+            if (ConnectedClientCount > MaxConnectedClients)
+            {
+                _log?.Invoke(
+                    $"BLE write ignored: connected clients exceed {MaxConnectedClients}");
+                return;
+            }
+
+            var messages = _assembler.Append(key, value);
+            LastActivityUtc = DateTimeOffset.UtcNow;
             foreach (var message in messages)
             {
                 _log?.Invoke($"rx {message.Length} chars");
-                _ = HandleMessageAsync(message);
+                _ = QueueMessageAsync(key, message);
             }
         }
         catch (Exception ex)
@@ -207,16 +234,57 @@ public sealed class BleUnlockServer : IAsyncDisposable
         }
     }
 
-    private async Task HandleMessageAsync(string json)
+    private async Task QueueMessageAsync(string deviceId, string json)
     {
+        PruneClientQueues();
+
+        if (!_clientQueues.TryGetValue(deviceId, out var queue))
+        {
+            if (_clientQueues.Count >= MaxClientQueues)
+            {
+                _log?.Invoke($"BLE message dropped: client queue limit {MaxClientQueues}");
+                return;
+            }
+
+            queue = _clientQueues.GetOrAdd(deviceId, static _ => new ClientQueue());
+        }
+
+        if (!queue.TryAcquire(DateTimeOffset.UtcNow))
+        {
+            _log?.Invoke("BLE message dropped: per-client queue or rate limit");
+            return;
+        }
+
         try
         {
-            var reply = await ForwardAsync(json);
-            await SendAsync(reply);
+            await queue.Gate.WaitAsync();
+            try
+            {
+                string reply;
+                await _rpcLimiter.WaitAsync();
+                try
+                {
+                    reply = await ForwardAsync(json);
+                }
+                finally
+                {
+                    _rpcLimiter.Release();
+                }
+
+                await SendAsync(deviceId, reply);
+            }
+            finally
+            {
+                queue.Gate.Release();
+            }
         }
         catch (Exception ex)
         {
             _log?.Invoke("handle message exception: " + ex);
+        }
+        finally
+        {
+            queue.Release();
         }
     }
 
@@ -245,7 +313,7 @@ public sealed class BleUnlockServer : IAsyncDisposable
         }
     }
 
-    private async Task SendAsync(string text)
+    private async Task SendAsync(string deviceId, string text)
     {
         var tx = _tx;
         if (tx is null)
@@ -253,28 +321,46 @@ public sealed class BleUnlockServer : IAsyncDisposable
             return;
         }
 
+        GattSubscribedClient? target = null;
+        try
+        {
+            target = tx.SubscribedClients.FirstOrDefault(
+                client => string.Equals(
+                    client.Session?.DeviceId?.Id,
+                    deviceId,
+                    StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke("resolve BLE client failed: " + ex.Message);
+            return;
+        }
+
+        if (target is null)
+        {
+            _log?.Invoke("BLE reply dropped: requesting client is no longer subscribed");
+            return;
+        }
+
         var payload = Encoding.UTF8.GetBytes(text + "\n");
         try
         {
-            foreach (var client in tx.SubscribedClients)
+            var chunkSize = Math.Clamp((int)target.MaxNotificationSize, 20, 512);
+            var offset = 0;
+            while (offset < payload.Length)
             {
-                var chunkSize = Math.Clamp((int)client.MaxNotificationSize, 20, 512);
-                var offset = 0;
-                while (offset < payload.Length)
+                var length = Math.Min(chunkSize, payload.Length - offset);
+                var chunk = new byte[length];
+                Array.Copy(payload, offset, chunk, 0, length);
+
+                var result = await tx.NotifyValueAsync(ToBuffer(chunk), target);
+                if (result.Status != GattCommunicationStatus.Success)
                 {
-                    var length = Math.Min(chunkSize, payload.Length - offset);
-                    var chunk = new byte[length];
-                    Array.Copy(payload, offset, chunk, 0, length);
-
-                    var result = await tx.NotifyValueAsync(ToBuffer(chunk), client);
-                    if (result.Status != GattCommunicationStatus.Success)
-                    {
-                        _log?.Invoke($"notify failed: {result.Status}");
-                        break;
-                    }
-
-                    offset += length;
+                    _log?.Invoke($"notify failed: {result.Status}");
+                    break;
                 }
+
+                offset += length;
             }
         }
         catch (Exception ex)
@@ -301,5 +387,76 @@ public sealed class BleUnlockServer : IAsyncDisposable
         Status = status;
         _log?.Invoke("status: " + status);
         StatusChanged?.Invoke();
+    }
+
+    private void PruneClientQueues()
+    {
+        if (_clientQueues.IsEmpty)
+        {
+            return;
+        }
+
+        var cutoff = DateTimeOffset.UtcNow - ClientQueueIdle;
+        foreach (var pair in _clientQueues)
+        {
+            if (pair.Value.IsIdle(cutoff))
+            {
+                _clientQueues.TryRemove(pair);
+            }
+        }
+    }
+
+    private sealed class ClientQueue
+    {
+        private readonly object _rateGate = new();
+        private int _pending;
+        private long _lastSeenUtcTicks;
+        private long _windowStartUtcTicks;
+        private int _windowCount;
+
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+
+        public bool TryAcquire(DateTimeOffset now)
+        {
+            var pending = Interlocked.Increment(ref _pending);
+            if (pending > MaxPendingMessagesPerClient)
+            {
+                Release();
+                return false;
+            }
+
+            Interlocked.Exchange(ref _lastSeenUtcTicks, now.UtcTicks);
+            lock (_rateGate)
+            {
+                if (now.UtcTicks - _windowStartUtcTicks >= MessageWindow.Ticks)
+                {
+                    _windowStartUtcTicks = now.UtcTicks;
+                    _windowCount = 0;
+                }
+
+                if (_windowCount >= MaxMessagesPerWindow)
+                {
+                    Release();
+                    return false;
+                }
+
+                _windowCount++;
+            }
+
+            return true;
+        }
+
+        public void Release()
+        {
+            Interlocked.Decrement(ref _pending);
+        }
+
+        public bool IsIdle(DateTimeOffset cutoff)
+        {
+            var lastSeen = Volatile.Read(ref _lastSeenUtcTicks);
+            return Volatile.Read(ref _pending) == 0
+                   && lastSeen > 0
+                   && lastSeen < cutoff.UtcTicks;
+        }
     }
 }

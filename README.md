@@ -4,7 +4,7 @@
 Android 客户端、Windows 服务、Winlogon 凭据提供程序、BLE/局域网通道、托盘程序和
 安装脚本。
 
-> 当前版本：`1.8.9` · [下载最新版](https://github.com/QINGYUAI/BandKey/releases/latest) ·
+> 当前版本：`1.9.0` · [下载最新版](https://github.com/QINGYUAI/BandKey/releases/latest) ·
 > [快速开始](docs/getting-started.md) · [文档索引](docs/README.md)
 
 ## 功能
@@ -17,8 +17,9 @@ Android 客户端、Windows 服务、Winlogon 凭据提供程序、BLE/局域网
   前台；实际可用性受手机厂商策略影响。
 - **桌面小组件**：支持 Android/MIUI 不同尺寸的一键解锁、状态展示和 NFC 开关。
 - **应用内更新**：Windows 托盘和 Android 设置页均可检查 GitHub Stable Release。
-  Windows 安装包当前允许未签名更新，但仍要求 SHA-256 校验一致。
+  Windows 正式安装包必须通过 Authenticode 验签和固定发布者证书校验。
 - **本机凭据保护**：Windows 密码由 DPAPI `LocalMachine` 加密，CP 不联网。
+- **首次配对角逐**：手机验证电脑身份签名，并逐字核对两端 16 位指纹后才提交 PIN。
 - **科技风控制中心**：托盘、配对、设备和凭据窗口使用统一的“信任仪表”视觉。
 - **品牌化安装体验**：安装器使用深色安全仪表欢迎页、专属图标和中文安装说明。
 
@@ -128,19 +129,19 @@ bandkey/
 
 | 模块 | 实现 |
 | --- | --- |
-| Windows 服务 | C# / .NET 8、Kestrel WebSocket、TCP/UDP、命名管道、ECDSA |
-| 托盘与 BLE | .NET 8 WinForms、WinRT GATT、自绘暗色控件 |
+| Windows 服务 | C# / .NET 10 LTS、Kestrel WebSocket、TCP/UDP、命名管道、ECDSA |
+| 托盘与 BLE | .NET 10 LTS WinForms、WinRT GATT、自绘暗色控件 |
 | 凭据提供程序 | C++17 + WinSDK COM，运行于 LogonUI |
 | Android | Kotlin、Jetpack Compose、OkHttp、Keystore、NFC、AppWidget |
 | 打包 | Inno Setup 6、自包含单文件发布、Gradle Release |
 
 ## 开发
 
-主要依赖：.NET 8 SDK、VS 2022 Build Tools（MSVC v143 + Windows SDK + CMake）、
+主要依赖：.NET 10 SDK、VS 2022 Build Tools（MSVC v143 + Windows SDK + CMake）、
 Inno Setup 6、JDK 17、Android SDK 35。
 
 ```powershell
-$dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
+$dotnet = "$env:USERPROFILE\.dotnet10\dotnet.exe"
 
 & $dotnet build windows\BandKeyService\BandKeyService.csproj -c Release
 & $dotnet build windows\BandKeyTray\BandKeyTray.csproj -c Release
@@ -170,9 +171,10 @@ python tools\security_regression_test.py
 .\build-release.ps1 -SkipWindows
 ```
 
-当前未配置 Windows 代码签名证书，使用 `-AllowUnsignedWindows` 生成安装包。
-应用内更新默认接受未签名安装包，但仍会拒绝签名损坏或证书链无效的文件；设置
-`BANDKEY_REQUIRE_SIGNED_UPDATES=1` 可恢复强制验签。
+正式 Windows 发布必须配置代码签名证书。应用内更新默认强制 Authenticode 验签，
+并校验发布者证书 SHA-256 指纹；未签名包仅可在本地测试时使用
+`-AllowUnsignedWindows` 生成，并通过环境变量 `BANDKEY_ALLOW_UNSIGNED_UPDATES=1`
+临时放行。该测试开关不能用于正式发布。
 
 产物固定输出到：
 
@@ -197,17 +199,17 @@ dist\latest\BandKey.apk
 | [故障排查](docs/troubleshooting.md) | 服务、连接、凭据、CP、NFC 和日志 |
 | [开发与发布](docs/development.md) | 环境、构建、测试、打包和 GitHub Release |
 | [软件更新](docs/updates.md) | 应用内检查、下载校验、安装授权和发布约束 |
-| [版本记录](docs/release-notes.md) | 1.8.x 版本变化和升级说明 |
+| [版本记录](docs/release-notes.md) | 版本变化和升级说明 |
 | [通信协议](docs/protocol.md) | 消息、签名、配对、解锁和错误码 |
-| [协议 v2 状态](docs/protocol-v2-status.md) | 状态查询、最终回执和内部管道 |
+| [协议状态与最终回执](docs/protocol-v2-status.md) | 状态查询、最终回执和内部管道 |
 | [设计文档](docs/design/README.md) | 页面设计稿、截图和实现记录 |
 
 ## 版本状态
 
-- 协议版本：v2
-- Android：`1.8.9` / `versionCode 16`
-- Windows Service / Tray：`1.8.9`
-- 最新 Release：[v1.8.6](https://github.com/QINGYUAI/BandKey/releases/tag/v1.8.6)
+- 协议版本：v3
+- Android：`1.9.0` / `versionCode 17`
+- Windows Service / Tray：`1.9.0`
+- 最新 Release：[v1.9.0](https://github.com/QINGYUAI/BandKey/releases/tag/v1.9.0)
 
 已知待完善：真实 Winlogon 全链路回归、证书登录、心跳与连接状态可视化、安装包体积
 优化。

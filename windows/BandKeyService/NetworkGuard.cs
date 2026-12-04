@@ -9,8 +9,10 @@ public static class NetworkGuard
     public const int MaxLanConnections = 16;
     public const int MaxWebSocketConnections = 16;
     public const int MaxTrayConnections = 8;
+    public const int MaxConnectionsPerSource = 4;
 
     public static readonly TimeSpan ClientIdleTimeout = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan ResponseWriteTimeout = TimeSpan.FromSeconds(10);
 
     public static async Task<string?> ReadLineWithIdleTimeoutAsync(
         BoundedLineReader reader,
@@ -26,6 +28,60 @@ public static class NetworkGuard
         catch (TimeoutException)
         {
             return null;
+        }
+    }
+}
+
+public sealed class PerSourceConnectionLimiter
+{
+    private readonly int _maxPerSource;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, int> _active = new(StringComparer.Ordinal);
+
+    public PerSourceConnectionLimiter(int maxPerSource)
+    {
+        if (maxPerSource <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxPerSource));
+        }
+
+        _maxPerSource = maxPerSource;
+    }
+
+    public bool TryAcquire(string sourceKey)
+    {
+        sourceKey = string.IsNullOrWhiteSpace(sourceKey) ? "unknown" : sourceKey;
+        lock (_gate)
+        {
+            var count = _active.GetValueOrDefault(sourceKey);
+            if (count >= _maxPerSource)
+            {
+                return false;
+            }
+
+            _active[sourceKey] = count + 1;
+            return true;
+        }
+    }
+
+    public void Release(string sourceKey)
+    {
+        sourceKey = string.IsNullOrWhiteSpace(sourceKey) ? "unknown" : sourceKey;
+        lock (_gate)
+        {
+            if (!_active.TryGetValue(sourceKey, out var count))
+            {
+                return;
+            }
+
+            if (count <= 1)
+            {
+                _active.Remove(sourceKey);
+            }
+            else
+            {
+                _active[sourceKey] = count - 1;
+            }
         }
     }
 }

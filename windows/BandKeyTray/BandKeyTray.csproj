@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -10,8 +10,14 @@
     <AssemblyName>BandKeyTray</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\BandKey.ico</ApplicationIcon>
-    <Version>1.8.9</Version>
+    <Version>1.9.0</Version>
+    <BandKeySignerSha256 Condition="'$(BandKeySignerSha256)' == ''"></BandKeySignerSha256>
+    <NoWarn>$(NoWarn);SYSLIB0057;WFO1000</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="BandKeySignerSha256" Value="$(BandKeySignerSha256)" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\BandKeyBle\BandKeyBle.csproj" />

@@ -14,7 +14,7 @@ internal sealed class PairingDialog : TechForm
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 250 };
     private readonly System.Windows.Forms.Timer _copyTimer = new() { Interval = 1600 };
 
-    public PairingDialog(PairingInfo pairing) : base("配对请求", new Size(520, 640))
+    public PairingDialog(PairingInfo pairing) : base("配对请求", new Size(540, 700))
     {
         _pairing = pairing;
 
@@ -22,7 +22,7 @@ internal sealed class PairingDialog : TechForm
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 12,
+            RowCount = 13,
             BackColor = TechPalette.Background,
             Margin = new Padding(0)
         };
@@ -61,6 +61,17 @@ internal sealed class PairingDialog : TechForm
             DeviceName = pairing.DeviceName,
             Detail = "Android · BLE REQUEST",
             Badge = "在线",
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0)
+        };
+
+        var fingerprint = string.IsNullOrWhiteSpace(pairing.ServerFingerprint)
+            ? "电脑端未提供身份指纹，请升级服务后重试"
+            : pairing.ServerFingerprint;
+        var identity = new TechNote(
+            $"电脑身份指纹  {fingerprint}\n请核对手机端显示的四组指纹，完全一致后再输入 PIN。",
+            TechPalette.Mint)
+        {
             Dock = DockStyle.Fill,
             Margin = new Padding(0)
         };
@@ -156,17 +167,19 @@ internal sealed class PairingDialog : TechForm
         layout.Controls.Add(heading, 0, 1);
         layout.Controls.Add(subtitle, 0, 2);
         layout.Controls.Add(_device, 0, 4);
-        layout.Controls.Add(_pinDisplay, 0, 6);
-        layout.Controls.Add(countdownPanel, 0, 7);
-        layout.Controls.Add(hint, 0, 8);
-        layout.Controls.Add(channel, 0, 9);
-        layout.Controls.Add(buttons, 0, 11);
+        layout.Controls.Add(identity, 0, 5);
+        layout.Controls.Add(_pinDisplay, 0, 7);
+        layout.Controls.Add(countdownPanel, 0, 8);
+        layout.Controls.Add(hint, 0, 9);
+        layout.Controls.Add(channel, 0, 10);
+        layout.Controls.Add(buttons, 0, 12);
 
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 145));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));

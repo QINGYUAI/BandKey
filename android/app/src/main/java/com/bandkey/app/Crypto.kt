@@ -2,11 +2,14 @@ package com.bandkey.app
 
 import android.util.Base64
 import java.math.BigInteger
+import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.MessageDigest
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.X509EncodedKeySpec
 
 object Crypto {
 
@@ -18,6 +21,40 @@ object Crypto {
 
     fun publicKeySpkiBase64(publicKey: ECPublicKey): String =
         Base64.encodeToString(publicKey.encoded, Base64.NO_WRAP)
+
+    fun verifyServerSignatureBase64(
+        publicKeySpkiBase64: String,
+        data: ByteArray,
+        signatureBase64: String
+    ): Boolean {
+        val publicKey = importPublicKey(publicKeySpkiBase64)
+        val signature = Signature.getInstance("SHA256withECDSA")
+        signature.initVerify(publicKey)
+        signature.update(data)
+        return signature.verify(Base64.decode(signatureBase64, Base64.NO_WRAP))
+    }
+
+    fun serverFingerprint(publicKeySpkiBase64: String): String {
+        val encoded = Base64.decode(publicKeySpkiBase64, Base64.NO_WRAP)
+        val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(encoded))
+        require(key is ECPublicKey && key.params.curve.field.fieldSize == 256) {
+            "server identity key must be P-256"
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(encoded)
+        val shortHash = digest.take(8).joinToString("") { byte ->
+            "%02X".format(byte.toInt() and 0xFF)
+        }
+        return shortHash.chunked(4).joinToString("-")
+    }
+
+    private fun importPublicKey(publicKeySpkiBase64: String): ECPublicKey {
+        val encoded = Base64.decode(publicKeySpkiBase64, Base64.NO_WRAP)
+        val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(encoded))
+        require(key is ECPublicKey && key.params.curve.field.fieldSize == 256) {
+            "server identity key must be P-256"
+        }
+        return key
+    }
 
     fun signUnlockBase64(keyPair: KeyPair, data: ByteArray): String {
         val signature = Signature.getInstance("SHA256withECDSA")

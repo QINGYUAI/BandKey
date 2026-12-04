@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build Windows service
+        run: dotnet build windows/BandKeyService/BandKeyService.csproj -c Release --nologo
+
+      - name: Build Windows tray
+        run: dotnet build windows/BandKeyTray/BandKeyTray.csproj -c Release --nologo
+
+      - name: Build credential provider
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File windows/BandKeyCredentialProvider/build.ps1
+
+      - name: Install Python test dependencies
+        run: python -m pip install cryptography websockets
+
+      - name: Run security regression
+        run: python tools/security_regression_test.py
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build and lint Android
+        working-directory: android
+        run: bash gradlew --no-daemon compileDebugKotlin lintDebug
