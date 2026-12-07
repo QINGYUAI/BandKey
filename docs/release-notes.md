@@ -1,6 +1,6 @@
 # 版本记录
 
-当前代码版本为 `1.9.1`（尚未发布）；最新已发布版本为 `1.9.0`。下载地址：
+当前代码版本为 `1.9.1`（预发布）；最新稳定版本为 `1.8.9`。下载地址：
 [GitHub Releases](https://github.com/QINGYUAI/BandKey/releases/latest)。
 
 ## 1.9.1
