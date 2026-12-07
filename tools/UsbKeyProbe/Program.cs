@@ -57,10 +57,51 @@ Run("hash-fixed-time", () => {
     Assert(!UsbKeyToken.HashEquals(expectedHash, new string('0', 64)), "different");
 });
 
+Run("disk-serial-usable", () => {
+    Assert(UsbVolumeIdentity.IsUsableDiskSerial("ABC12345"), "valid");
+    Assert(!UsbVolumeIdentity.IsUsableDiskSerial("00000000"), "all zero");
+    Assert(!UsbVolumeIdentity.IsUsableDiskSerial("AAAAAAAA"), "all same");
+    Assert(!UsbVolumeIdentity.IsUsableDiskSerial("   "), "whitespace");
+    Assert(!UsbVolumeIdentity.IsUsableDiskSerial("N/A"), "N/A");
+    Assert(!UsbVolumeIdentity.IsUsableDiskSerial("usb"), "usb");
+    Assert(!UsbVolumeIdentity.IsUsableDiskSerial("abc"), "too short");
+    Assert(!UsbVolumeIdentity.IsUsableDiskSerial(null), "null");
+});
+
+Run("disk-serial-normalize", () => {
+    Assert(UsbVolumeIdentity.NormalizeDiskSerial("  ABC123\0 ") == "ABC123", "trim");
+    Assert(UsbVolumeIdentity.NormalizeDiskSerial(null) == "", "null");
+    Assert(UsbVolumeIdentity.NormalizeDiskSerial(new string('A', 80)) == new string('A', 64), "truncate");
+});
+
+Run("test-source-describe", () => {
+    var testRoot = Path.Combine(root, "usb-test-root");
+    Directory.CreateDirectory(testRoot);
+    var source = new TestUsbVolumeSource(testRoot);
+    var volumes = source.Enumerate();
+    Assert(volumes.Count == 1, "count");
+    var volume = volumes[0];
+    Assert(volume.RootPath == Path.GetFullPath(testRoot) + "\\", "root path");
+    Assert(volume.VolumeGuid == @"\\?\Volume{00000000-0000-0000-0000-000000000001}\", "guid");
+    var found = source.FindByRoot(testRoot);
+    Assert(found == volume, "find by root");
+    Assert(source.FindByRoot(Path.Combine(root, "other-root")) is null, "find other");
+    var details = source.Describe(volume);
+    Assert(details.Volume == volume, "details volume");
+    Assert(details.VolumeSerial == 0x12345678u, "serial");
+    Assert(details.VolumeLabel == "BANDKEY-TEST", "label");
+    Assert(details.DiskSerial == "TESTDISK0001", "disk serial");
+});
+
+Run("windows-source-smoke", () => {
+    var source = new WindowsUsbVolumeSource();
+    _ = source.Enumerate();
+});
+
 Run("store-add-reload", () => {
     var path = NewStorePath();
     var store = new UsbKeyStore(path);
-    var record = MakeRecord(HexId(1), VolumeGuid(1));
+    var record = MakeRecord(HexId(1), VolumeGuid(1), volumeSerial: "abcdef01");
     store.AddOrReplace(record, out var replaced);
     Assert(!replaced, "first add reported replace");
     Assert(store.Count == 1, "count");
@@ -70,6 +111,7 @@ Run("store-add-reload", () => {
     Assert(json.Contains("\"keys\""), "json keys");
     Assert(json.Contains("\"keyId\""), "json keyId");
     Assert(!json.Contains("\"KeyId\""), "json not camelCase");
+    Assert(json.Contains("\"volumeSerial\": \"ABCDEF01\""), "lowercase volume serial not persisted uppercase");
 
     var reloaded = new UsbKeyStore(path);
     reloaded.Load();
@@ -77,7 +119,7 @@ Run("store-add-reload", () => {
     var loaded = reloaded.FindByKeyId(record.KeyId);
     Assert(loaded is not null, "reload missing");
     Assert(loaded!.VolumeGuid == record.VolumeGuid, "volume guid");
-    Assert(loaded.VolumeSerial == "12345678", "volume serial");
+    Assert(loaded.VolumeSerial == "ABCDEF01", "volume serial");
     Assert(loaded.SecretSha256 == record.SecretSha256, "secret hash");
     Assert(loaded.LastUsedAt is null, "last used");
 });
