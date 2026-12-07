@@ -209,7 +209,7 @@ dist\latest\BandKey.apk
 - 协议版本：v3
 - Android：`1.9.1` / `versionCode 18`
 - Windows Service / Tray：`1.9.1`
-- 最新 Release：[v1.9.1](https://github.com/QINGYUAI/BandKey/releases/tag/v1.9.1)（预发布）
+- 最新 Release：[v1.9.1](https://github.com/QINGYUAI/BandKey/releases/tag/v1.9.1)
 
 已知待完善：真实 Winlogon 全链路回归、证书登录、心跳与连接状态可视化、安装包体积
 优化。

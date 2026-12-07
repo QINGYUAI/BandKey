@@ -1,6 +1,6 @@
 # 版本记录
 
-当前代码版本为 `1.9.1`（预发布）；最新稳定版本为 `1.8.9`。下载地址：
+当前最新版本为 `1.9.1`。下载地址：
 [GitHub Releases](https://github.com/QINGYUAI/BandKey/releases/latest)。
 
 ## 1.9.1
@@ -13,6 +13,7 @@
   卡片样式。
 - 修复 Windows 自绘圆角控件在圆角外缘与透明区域露出的背景黑边。
 - 版本升级至 `1.9.1 / versionCode 18`。
+- Windows 安装包因构建机缺少代码签名证书，暂未随 Release 提供。
 
 ## 1.9.0
 
