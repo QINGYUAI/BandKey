@@ -25,16 +25,27 @@ internal static class TechMessageBox
             TechMessageKind.Success => TechPalette.Success,
             TechMessageKind.Warning => TechPalette.Warning,
             TechMessageKind.Danger => TechPalette.Danger,
-            _ => TechPalette.Cyan
+            _ => TechPalette.Mint
         };
 
-        using var form = new TechForm(title, new Size(480, confirm ? 320 : 286));
+        // 按内容测量高度，避免长文案在扁平布局里被裁切。
+        const int width = 480;
+        const int textWidth = width - 26 * 2 - 32;
+        var measured = TextRenderer.MeasureText(
+            message,
+            TechPalette.Body,
+            new Size(textWidth, 2000),
+            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+        var noteHeight = Math.Clamp(measured.Height + 20, 96, 232);
+        var clientHeight = 54 + 6 + 22 + 6 + noteHeight + 16 + 44;
+
+        using var form = new TechForm(title, new Size(width, clientHeight));
         var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 4,
-            BackColor = TechPalette.Background
+            BackColor = TechPalette.Surface
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 6));
@@ -45,7 +56,8 @@ internal static class TechMessageBox
         var note = new TechNote(message, tone)
         {
             Dock = DockStyle.Fill,
-            Margin = new Padding(0)
+            Margin = new Padding(0),
+            BackColor = TechPalette.Surface
         };
         layout.Controls.Add(note, 0, 1);
 
@@ -53,7 +65,7 @@ internal static class TechMessageBox
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
-            BackColor = TechPalette.Background,
+            BackColor = TechPalette.Surface,
             Margin = new Padding(0)
         };
 

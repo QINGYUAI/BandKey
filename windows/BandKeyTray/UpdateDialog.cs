@@ -42,46 +42,34 @@ internal sealed class UpdateDialog : TechForm
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 12,
-            BackColor = TechPalette.Background,
+            BackColor = TechPalette.Surface,
             Margin = new Padding(0)
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 14));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 14));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 8));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-
-        var kicker = new Label
-        {
-            Text = AuthenticodeVerifier.UnsignedUpdatesAllowed
-                ? "GITHUB RELEASE / SHA-256 / UNSIGNED TEST MODE"
-                : "GITHUB RELEASE / SHA-256 + PINNED SIGNATURE",
-            AutoSize = true,
-            Font = TechPalette.Caption,
-            ForeColor = TechPalette.Mint,
-            BackColor = Color.Transparent,
-            Margin = new Padding(0)
-        };
 
         var headingRow = new Panel
         {
             Dock = DockStyle.Fill,
-            BackColor = TechPalette.Background,
+            BackColor = TechPalette.Surface,
             Margin = new Padding(0)
         };
         var heading = new Label
         {
-            Text = "软件更新",
+            Text = "版本更新",
             AutoSize = true,
-            Font = TechPalette.Display,
+            Font = TechPalette.HeroTitle,
             ForeColor = TechPalette.Text,
             BackColor = Color.Transparent,
             Location = new Point(0, 2)
@@ -99,8 +87,8 @@ internal sealed class UpdateDialog : TechForm
         var subtitle = new Label
         {
             Text = AuthenticodeVerifier.UnsignedUpdatesAllowed
-                ? "从官方仓库读取稳定版 Release；当前为未签名测试模式，启动前仍会复核哈希。"
-                : "从官方仓库读取稳定版 Release，下载后校验完整性，启动前复核哈希与数字签名。",
+                ? "从官方仓库获取稳定版；未签名测试模式，安装前仍校验 SHA-256。"
+                : "从官方仓库获取稳定版；下载后校验 SHA-256 与数字签名。",
             AutoSize = false,
             Dock = DockStyle.Fill,
             Font = TechPalette.Body,
@@ -112,6 +100,9 @@ internal sealed class UpdateDialog : TechForm
 
         var versionCard = new TechCard
         {
+            CardColor = TechPalette.SurfaceAlt,
+            OutlineColor = TechPalette.BorderSoft,
+            Radius = 16,
             Dock = DockStyle.Fill,
             Margin = new Padding(0),
             Padding = new Padding(22, 12, 22, 12)
@@ -128,28 +119,32 @@ internal sealed class UpdateDialog : TechForm
         versions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
         versions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         versions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        versions.Controls.Add(CreateVersionBlock("CURRENT / 已安装", _currentVersion, "v" + UpdateChecker.CurrentVersion), 0, 0);
+        versions.Controls.Add(CreateVersionBlock("已安装", _currentVersion, "v" + UpdateChecker.CurrentVersion), 0, 0);
         versions.Controls.Add(new Label
         {
             Text = "→",
             Dock = DockStyle.Fill,
-            Font = TechPalette.Display,
+            Font = TechPalette.BodyBold,
             ForeColor = TechPalette.Dim,
             TextAlign = ContentAlignment.MiddleCenter,
             BackColor = Color.Transparent,
             Margin = new Padding(0)
         }, 1, 0);
-        versions.Controls.Add(CreateVersionBlock("LATEST / 官方版本", _latestVersion, "待检查"), 2, 0);
+        versions.Controls.Add(CreateVersionBlock("官方版本", _latestVersion, "待检查"), 2, 0);
         versionCard.Controls.Add(versions);
 
         _statusNote.Dock = DockStyle.Fill;
         _statusNote.Margin = new Padding(0);
+        _statusNote.BackColor = TechPalette.Surface;
 
         var notesHost = new TechCard
         {
+            CardColor = TechPalette.SurfaceAlt,
+            OutlineColor = TechPalette.BorderSoft,
+            Radius = 16,
             Dock = DockStyle.Fill,
             Margin = new Padding(0),
-            Padding = new Padding(16, 12, 12, 12)
+            Padding = new Padding(16, 10, 12, 12)
         };
         var notesLayout = new TableLayoutPanel
         {
@@ -160,14 +155,14 @@ internal sealed class UpdateDialog : TechForm
             Margin = new Padding(0)
         };
         notesLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        notesLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        notesLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
         notesLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         notesLayout.Controls.Add(new Label
         {
-            Text = "RELEASE NOTES / 版本说明",
+            Text = "版本说明",
             Dock = DockStyle.Fill,
-            Font = TechPalette.Caption,
-            ForeColor = TechPalette.Mint,
+            Font = TechPalette.SectionTitle,
+            ForeColor = TechPalette.Muted,
             BackColor = Color.Transparent,
             TextAlign = ContentAlignment.MiddleLeft,
             Margin = new Padding(0)
@@ -177,7 +172,7 @@ internal sealed class UpdateDialog : TechForm
         _notes.ReadOnly = true;
         _notes.ScrollBars = ScrollBars.Vertical;
         _notes.BorderStyle = BorderStyle.None;
-        _notes.BackColor = TechPalette.Field;
+        _notes.BackColor = TechPalette.SurfaceAlt;
         _notes.ForeColor = TechPalette.Muted;
         _notes.Font = TechPalette.BodySmall;
         _notes.Text = "更新说明会在检查完成后显示。";
@@ -189,11 +184,10 @@ internal sealed class UpdateDialog : TechForm
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
-            BackColor = TechPalette.Background,
+            BackColor = TechPalette.Surface,
             Margin = new Padding(0)
         };
-        _releaseLink.Text = "查看版本说明  ›";
-        ConfigureLinkAppearance(_releaseLink, "查看版本说明  ›");
+        ConfigureLinkAppearance(_releaseLink, "发布页 ›");
         links.Controls.Add(_releaseLink);
         links.Controls.Add(CreateLink("GitHub 仓库  ›", UpdateChecker.RepositoryUrl));
         links.Controls.Add(CreateLink("使用文档  ›", UpdateChecker.DocsUrl));
@@ -208,7 +202,7 @@ internal sealed class UpdateDialog : TechForm
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
-            BackColor = TechPalette.Background,
+            BackColor = TechPalette.Surface,
             Margin = new Padding(0)
         };
         _downloadButton.Text = "下载更新";
@@ -225,7 +219,7 @@ internal sealed class UpdateDialog : TechForm
 
         var close = new TechButton
         {
-            Text = "关闭",
+            Text = "取消",
             Width = 84,
             DialogResult = DialogResult.Cancel,
             Margin = new Padding(8, 0, 0, 0)
@@ -234,14 +228,13 @@ internal sealed class UpdateDialog : TechForm
         buttons.Controls.Add(_checkButton);
         buttons.Controls.Add(close);
 
-        layout.Controls.Add(kicker, 0, 0);
-        layout.Controls.Add(headingRow, 0, 1);
-        layout.Controls.Add(subtitle, 0, 2);
-        layout.Controls.Add(versionCard, 0, 4);
-        layout.Controls.Add(_statusNote, 0, 6);
-        layout.Controls.Add(notesHost, 0, 8);
-        layout.Controls.Add(links, 0, 9);
-        layout.Controls.Add(_progress, 0, 10);
+        layout.Controls.Add(headingRow, 0, 0);
+        layout.Controls.Add(subtitle, 0, 1);
+        layout.Controls.Add(versionCard, 0, 3);
+        layout.Controls.Add(_statusNote, 0, 5);
+        layout.Controls.Add(notesHost, 0, 7);
+        layout.Controls.Add(links, 0, 8);
+        layout.Controls.Add(_progress, 0, 9);
         layout.Controls.Add(buttons, 0, 11);
 
         Body.Controls.Add(layout);
@@ -259,14 +252,14 @@ internal sealed class UpdateDialog : TechForm
             Margin = new Padding(0)
         };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         panel.Controls.Add(new Label
         {
             Text = caption,
             Dock = DockStyle.Fill,
-            Font = TechPalette.Caption,
-            ForeColor = TechPalette.Dim,
+            Font = TechPalette.BodySmall,
+            ForeColor = TechPalette.Muted,
             BackColor = Color.Transparent,
             TextAlign = ContentAlignment.MiddleLeft,
             Margin = new Padding(0)
@@ -274,7 +267,7 @@ internal sealed class UpdateDialog : TechForm
 
         value.Text = initial;
         value.Dock = DockStyle.Fill;
-        value.Font = new Font("Microsoft YaHei UI", 20f, FontStyle.Bold);
+        value.Font = TechPalette.Display;
         value.ForeColor = TechPalette.Text;
         value.BackColor = Color.Transparent;
         value.TextAlign = ContentAlignment.MiddleLeft;
@@ -288,11 +281,11 @@ internal sealed class UpdateDialog : TechForm
         var link = new Label
         {
             AutoSize = true,
-            Font = TechPalette.Caption,
+            Font = TechPalette.BodySmall,
             ForeColor = TechPalette.Muted,
             BackColor = Color.Transparent,
             Cursor = Cursors.Hand,
-            Margin = new Padding(0, 7, 20, 0)
+            Margin = new Padding(0, 7, 18, 0)
         };
         ConfigureLink(link, text, url);
         return link;
@@ -318,11 +311,11 @@ internal sealed class UpdateDialog : TechForm
     {
         link.Text = text;
         link.AutoSize = true;
-        link.Font = TechPalette.Caption;
+        link.Font = TechPalette.BodySmall;
         link.ForeColor = TechPalette.Muted;
         link.BackColor = Color.Transparent;
         link.Cursor = Cursors.Hand;
-        link.Margin = new Padding(0, 7, 20, 0);
+        link.Margin = new Padding(0, 7, 18, 0);
         link.MouseEnter += (_, _) => link.ForeColor = TechPalette.Mint;
         link.MouseLeave += (_, _) => link.ForeColor = TechPalette.Muted;
     }
@@ -359,7 +352,7 @@ internal sealed class UpdateDialog : TechForm
             _latestVersion.Text = "v" + result.Release.VersionName;
             _notes.Text = string.IsNullOrWhiteSpace(result.Release.Notes)
                 ? "该版本未提供更新说明。"
-                : result.Release.Notes.Trim();
+                : FormatReleaseNotes(result.Release.Notes);
             ConfigureReleaseLink(result.Release.ReleaseUrl);
 
             if (!result.IsNewer)
@@ -432,9 +425,9 @@ internal sealed class UpdateDialog : TechForm
         _operation?.Cancel();
         _operation?.Dispose();
         _operation = new CancellationTokenSource();
-        SetBusy(true, "正在下载", TechPalette.Violet);
+        SetBusy(true, "正在下载", TechPalette.Mint);
         _downloadButton.Text = "下载中";
-        UpdateStatus("正在下载 Windows 安装包…", TechPalette.Violet);
+        UpdateStatus("正在下载 Windows 安装包…", TechPalette.Mint);
         _progress.Value = 0;
         var progress = new Progress<int>(value =>
         {
@@ -518,8 +511,8 @@ internal sealed class UpdateDialog : TechForm
 
         try
         {
-            SetBusy(true, "正在复核安装包", TechPalette.Violet);
-            UpdateStatus("正在复核安装包哈希与签名状态…", TechPalette.Violet);
+            SetBusy(true, "正在复核安装包", TechPalette.Mint);
+            UpdateStatus("正在复核安装包哈希与签名状态…", TechPalette.Mint);
             await UpdateChecker.LaunchInstallerAsync(_lastInstaller);
             Close();
         }
@@ -541,6 +534,43 @@ internal sealed class UpdateDialog : TechForm
         _statusPill.SetStatus(status, tone);
         _checkButton.Enabled = !busy;
         _downloadButton.Enabled = !busy;
+    }
+
+    private static string FormatReleaseNotes(string raw)
+    {
+        var normalized = raw.Replace("\r\n", "\n").Replace('\r', '\n');
+        var builder = new System.Text.StringBuilder(normalized.Length);
+        foreach (var source in normalized.Split('\n'))
+        {
+            var line = source.TrimEnd();
+            var trimmed = line.TrimStart();
+            if (trimmed.Length == 0)
+            {
+                builder.AppendLine();
+                continue;
+            }
+
+            var heading = trimmed.StartsWith("#", StringComparison.Ordinal);
+            if (heading)
+            {
+                trimmed = trimmed.TrimStart('#').Trim();
+            }
+            else if (trimmed.StartsWith("- ", StringComparison.Ordinal)
+                     || trimmed.StartsWith("* ", StringComparison.Ordinal))
+            {
+                trimmed = "• " + trimmed[2..];
+            }
+
+            trimmed = trimmed.Replace("**", "", StringComparison.Ordinal)
+                .Replace("`", "", StringComparison.Ordinal);
+            builder.AppendLine(trimmed);
+            if (heading)
+            {
+                builder.AppendLine();
+            }
+        }
+
+        return builder.ToString().Trim();
     }
 
     private void ConfigureReleaseLink(string url)

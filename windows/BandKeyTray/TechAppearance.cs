@@ -33,7 +33,8 @@ internal sealed record TechColorPalette(
     Color Ready,
     Color Identity,
     Color Waiting,
-    Color AccentInk);
+    Color AccentInk,
+    Color AccentSoft);
 
 internal static class TechAppearance
 {
@@ -46,7 +47,7 @@ internal static class TechAppearance
         Html("18745A"), Html("145B48"), Html("6659B8"), Html("584BB0"),
         Html("17241E"), Html("64766D"), Html("87968E"), Html("287759"),
         Html("A35E27"), Html("B5475B"), Html("287759"), Html("6659B8"),
-        Html("A35E27"), Color.White);
+        Html("A35E27"), Color.White, Html("E3F2E9"));
 
     private static readonly TechColorPalette Night = new(
         Html("0C1317"), Html("10191D"), Html("121D21"), Html("19272B"), Html("10191D"),
@@ -54,7 +55,7 @@ internal static class TechAppearance
         Html("62DDBD"), Html("41B99A"), Html("8C7BFF"), Html("7C5CFF"),
         Html("EAF3EF"), Html("92A6A1"), Html("6F817C"), Html("71E1BE"),
         Html("F2B978"), Html("FF6B81"), Html("71E1BE"), Html("8C7BFF"),
-        Html("F2B978"), Html("08241D"));
+        Html("F2B978"), Html("08241D"), Html("1B3934"));
 
     private static readonly TechColorPalette Blueprint = new(
         Html("111A2B"), Html("152138"), Html("19263D"), Html("22334F"), Html("17243A"),
@@ -62,7 +63,7 @@ internal static class TechAppearance
         Html("A5BDFF"), Html("829EEC"), Html("B5A4FF"), Html("93A8F6"),
         Html("F0F3FA"), Html("A0B1CF"), Html("7489AE"), Html("A5BDFF"),
         Html("F1C47E"), Html("FF91AA"), Html("A5BDFF"), Html("B5A4FF"),
-        Html("F1C47E"), Html("13264C"));
+        Html("F1C47E"), Html("13264C"), Html("293B5E"));
 
     private static TechTheme _current = TechTheme.Night;
 

@@ -56,7 +56,7 @@ abstract class QuickActionActivity : ComponentActivity() {
         configureLockScreen(theme)
         setContentView(R.layout.activity_quick_action)
         bindViews()
-        applyTheme(theme)
+        applyTheme()
         observeFirstDraw()
         actionView.setOnClickListener {
             finishJob?.cancel()
@@ -139,7 +139,7 @@ abstract class QuickActionActivity : ComponentActivity() {
         keepAction: Boolean = true
     ) {
         setActionTitle(title)
-        setBadge("BLOCKED", BkColor.CORAL)
+        setBadge("失败", BkColor.CORAL)
         setStatus(message, BkColor.CORAL)
         setDetail(detail.ifBlank { "请打开 BandKey 检查配对与连接状态。" })
         setProgressVisible(false)
@@ -187,8 +187,8 @@ abstract class QuickActionActivity : ComponentActivity() {
         when {
             result.success && result.state == "succeeded" -> {
                 setActionTitle("电脑已解锁")
-                setBadge("VERIFIED", BkColor.MINT)
-                setStatus(result.message, BkColor.MINT)
+                setBadge("已验证", BkColor.GOOD)
+                setStatus("Windows 已确认本次请求", BkColor.GOOD)
                 setDetail(
                     "通道：${result.channel.ifBlank { "本地安全通道" }} · " +
                         "请求 #${result.requestId}"
@@ -197,17 +197,17 @@ abstract class QuickActionActivity : ComponentActivity() {
             }
             result.success -> {
                 setActionTitle("请求已提交")
-                setBadge("PENDING", BkColor.AMBER)
-                setStatus(result.message, BkColor.AMBER)
+                setBadge("等待中", BkColor.AMBER)
+                setStatus("等待 Windows 完成登录", BkColor.AMBER)
                 setDetail(
                     "通道：${result.channel.ifBlank { "本地安全通道" }} · " +
-                        "Windows 完成登录后即可进入桌面"
+                        "请求 #${result.requestId}"
                 )
                 finishLater(2_600)
             }
             else -> {
                 setActionTitle("解锁失败")
-                setBadge("BLOCKED", BkColor.CORAL)
+                setBadge("失败", BkColor.CORAL)
                 setStatus(result.message, BkColor.CORAL)
                 setDetail(
                     if (result.detail.isNotBlank()) {
@@ -232,50 +232,58 @@ abstract class QuickActionActivity : ComponentActivity() {
         iconView = findViewById(R.id.quick_action_icon_image)
     }
 
-    private fun applyTheme(theme: BkTheme) {
-        findViewById<View>(R.id.quick_action_overlay).setBackgroundColor(
-            Color.argb(if (theme.lightSystemBars) 0x36 else 0x66, 0, 0, 0)
-        )
-        findViewById<View>(R.id.quick_action_card).background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Bk.Surface2.toArgb(), Bk.Surface.toArgb())
-        ).apply {
-            cornerRadius = dp(20f).toFloat()
+    private fun applyTheme() {
+        findViewById<View>(R.id.quick_action_overlay).setBackgroundColor(Bk.Surface.toArgb())
+        findViewById<View>(R.id.quick_action_card).background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(Bk.Surface.toArgb())
+            val corner = dp(24f).toFloat()
+            cornerRadii = floatArrayOf(corner, corner, corner, corner, 0f, 0f, 0f, 0f)
+            setStroke(dp(1f), Bk.Line.toArgb())
+        }
+        findViewById<View>(R.id.quick_action_handle).background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(2f).toFloat()
+            setColor(Bk.Line.toArgb())
+        }
+        findViewById<View>(R.id.quick_action_info).background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(16f).toFloat()
+            setColor(Bk.Surface2.toArgb())
             setStroke(dp(1f), Bk.Line.toArgb())
         }
         findViewById<View>(R.id.quick_action_icon).background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(withAlpha(Bk.Mint.toArgb(), 36))
-            setStroke(dp(1f), withAlpha(Bk.Mint.toArgb(), 120))
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(14f).toFloat()
+            setColor(Bk.AccentSoft.toArgb())
         }
-        findViewById<TextView>(R.id.quick_action_brand).setTextColor(BkColor.MINT)
-        iconView.setColorFilter(BkColor.MINT)
-        findViewById<View>(R.id.quick_action_top_line).background = GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(BkColor.MINT, withAlpha(BkColor.MINT, 0))
-        ).apply { cornerRadius = dp(2f).toFloat() }
-        titleView.setTextColor(BkColor.TEXT)
-        statusView.setTextColor(BkColor.TEXT)
-        detailView.setTextColor(BkColor.MUTED)
-        actionView.setTextColor(BkColor.TEXT)
-        actionView.background = secondaryButtonBackground()
-        badgeView.setTextColor(BkColor.MINT)
-        badgeView.background = badgeBackground(BkColor.MINT)
-        progressView.indeterminateTintList = ColorStateList.valueOf(BkColor.MINT)
+        iconView.setColorFilter(Bk.Mint.toArgb())
+        titleView.setTextColor(Bk.Text.toArgb())
+        statusView.setTextColor(Bk.Text.toArgb())
+        detailView.setTextColor(Bk.Muted.toArgb())
+        actionView.setTextColor(Bk.AccentInk.toArgb())
+        actionView.background = primaryButtonBackground()
+        badgeView.setTextColor(Bk.Mint.toArgb())
+        badgeView.background = badgeBackground(Bk.Mint.toArgb())
+        progressView.indeterminateTintList = ColorStateList.valueOf(Bk.Mint.toArgb())
     }
 
     private fun badgeBackground(tone: Int) = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(20f).toFloat()
-        setColor(Bk.Surface2.toArgb())
-        setStroke(dp(1f), tone)
+        cornerRadius = dp(999f).toFloat()
+        setColor(
+            if (tone == BkColor.MINT || tone == BkColor.GOOD) {
+                Bk.AccentSoft.toArgb()
+            } else {
+                withAlpha(tone, if (Bk.theme == BkTheme.DAWN) 26 else 33)
+            }
+        )
     }
 
-    private fun secondaryButtonBackground() = GradientDrawable().apply {
+    private fun primaryButtonBackground() = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(12f).toFloat()
-        setColor(Bk.Surface2.toArgb())
-        setStroke(dp(1f), Bk.Line.toArgb())
+        cornerRadius = dp(16f).toFloat()
+        setColor(Bk.Mint.toArgb())
     }
 
     private fun withAlpha(color: Int, alpha: Int): Int = Color.argb(
@@ -298,8 +306,8 @@ abstract class QuickActionActivity : ComponentActivity() {
             WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
         )
-        window.setStatusBarColor(Color.TRANSPARENT)
-        window.setNavigationBarColor(Color.TRANSPARENT)
+        window.setStatusBarColor(Bk.Surface.toArgb())
+        window.setNavigationBarColor(Bk.Surface.toArgb())
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = theme.lightSystemBars
             isAppearanceLightNavigationBars = theme.lightSystemBars
@@ -318,6 +326,7 @@ abstract class QuickActionActivity : ComponentActivity() {
         val TEXT get() = Bk.Text.toArgb()
         val MUTED get() = Bk.Muted.toArgb()
         val MINT get() = Bk.Mint.toArgb()
+        val GOOD get() = Bk.Good.toArgb()
         val AMBER get() = Bk.Amber.toArgb()
         val CORAL get() = Bk.Coral.toArgb()
     }

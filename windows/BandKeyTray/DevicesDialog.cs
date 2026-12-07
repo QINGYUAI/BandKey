@@ -8,7 +8,6 @@ internal sealed class DevicesDialog : TechForm
     private readonly ServiceApi _api;
     private readonly TechDeviceList _list = new() { Dock = DockStyle.Fill, Margin = new Padding(0) };
     private readonly TechButton _delete;
-    private readonly Label _count;
     private readonly TechStatusPill _statusPill = new();
 
     public DevicesDialog(ServiceApi api, IReadOnlyList<DeviceInfo> devices)
@@ -20,60 +19,37 @@ internal sealed class DevicesDialog : TechForm
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 5,
-            BackColor = TechPalette.Background
+            RowCount = 3,
+            BackColor = TechPalette.Surface
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        var kicker = new Label
+        var headingRow = new Panel
         {
-            Text = "AUTHORIZED RECORDS / 已授权",
-            AutoSize = true,
-            Font = TechPalette.Caption,
-            ForeColor = TechPalette.Mint,
-            BackColor = Color.Transparent,
+            Dock = DockStyle.Fill,
+            BackColor = TechPalette.Surface,
             Margin = new Padding(0)
         };
         var heading = new Label
         {
-            Text = "已授权记录",
+            Text = "已授权设备",
             AutoSize = true,
-            Font = TechPalette.Display,
+            Font = TechPalette.HeroTitle,
             ForeColor = TechPalette.Text,
             BackColor = Color.Transparent,
-            Margin = new Padding(0)
-        };
-        var subtitle = new Label
-        {
-            Text = "每条记录对应一把签名密钥；同一安装实例重新配对会原地轮换。",
-            AutoSize = true,
-            Font = TechPalette.Body,
-            ForeColor = TechPalette.Muted,
-            BackColor = Color.Transparent,
-            Margin = new Padding(0, 4, 0, 0)
-        };
-
-        var countHost = new Panel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = TechPalette.Background,
-            Margin = new Padding(0)
-        };
-        _count = new Label
-        {
-            Text = "",
-            AutoSize = true,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Font = TechPalette.Mono,
-            ForeColor = TechPalette.Dim,
-            BackColor = Color.Transparent,
-            Location = new Point(0, 9)
+            Location = new Point(0, 2)
         };
         _statusPill.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        _statusPill.Location = new Point(countHost.Width - _statusPill.Width, 4);
-        countHost.Controls.Add(_count);
-        countHost.Controls.Add(_statusPill);
-        countHost.Resize += (_, _) => _statusPill.Left = Math.Max(0, countHost.Width - _statusPill.Width);
+        _statusPill.Location = new Point(headingRow.Width - _statusPill.Width, 2);
+        void PositionPill()
+        {
+            _statusPill.Left = Math.Max(heading.Right + 12, headingRow.Width - _statusPill.Width);
+        }
+
+        headingRow.Controls.Add(heading);
+        headingRow.Controls.Add(_statusPill);
+        headingRow.Resize += (_, _) => PositionPill();
+        _statusPill.SizeChanged += (_, _) => PositionPill();
 
         _list.SelectionChanged += (_, _) => UpdateActions();
 
@@ -81,7 +57,7 @@ internal sealed class DevicesDialog : TechForm
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
-            BackColor = TechPalette.Background,
+            BackColor = TechPalette.Surface,
             Margin = new Padding(0)
         };
         var close = new TechButton
@@ -110,22 +86,17 @@ internal sealed class DevicesDialog : TechForm
         buttons.Controls.Add(_delete);
         buttons.Controls.Add(refresh);
 
-        layout.Controls.Add(kicker, 0, 0);
-        layout.Controls.Add(heading, 0, 1);
-        layout.Controls.Add(subtitle, 0, 2);
-        layout.Controls.Add(countHost, 0, 3);
-        layout.Controls.Add(_list, 0, 4);
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        layout.Controls.Add(headingRow, 0, 0);
+        layout.Controls.Add(_list, 0, 2);
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var footer = new Panel
         {
             Dock = DockStyle.Bottom,
             Height = 58,
-            BackColor = TechPalette.Background,
+            BackColor = TechPalette.Surface,
             Padding = new Padding(0, 12, 0, 0)
         };
         footer.Controls.Add(buttons);
@@ -139,14 +110,13 @@ internal sealed class DevicesDialog : TechForm
     private void Fill(IReadOnlyList<DeviceInfo> devices)
     {
         _list.SetDevices(devices);
-        _count.Text = $"AUTHORIZED RECORDS / {devices.Count:00}";
         var legacyCount = devices.Count(device => !device.InstallIdBound);
         _statusPill.SetStatus(
             devices.Count == 0
                 ? "等待设备配对"
                 : legacyCount > 0
-                    ? $"{devices.Count} 条授权 · {legacyCount} 条旧记录"
-                    : $"{devices.Count} 条授权",
+                    ? $"{devices.Count} 台已授权 · {legacyCount} 台旧记录"
+                    : $"{devices.Count} 台已授权",
             devices.Count == 0 ? TechPalette.Warning : TechPalette.Mint);
         UpdateActions();
     }

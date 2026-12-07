@@ -8,7 +8,7 @@ namespace BandKeyTray;
 internal static class Program
 {
     private static readonly ServiceApi Api = new();
-    private static readonly ToolStripMenuItem ServiceItem = new("服务状态：检查中…");
+    private static readonly ToolStripMenuItem ServiceItem = new("服务：检查中…");
     private static readonly ToolStripMenuItem PairingItem = new("配对新设备…");
     private static readonly List<ToolStripMenuItem> ThemeItems = new();
 
@@ -149,9 +149,9 @@ internal static class Program
             ShowImageMargin = false,
             Padding = new Padding(0, 6, 0, 6)
         };
-        menu.Items.Add("打开控制中心", null, (_, _) => ShowControlCenter());
+        menu.Items.Add("控制中心", null, (_, _) => ShowControlCenter());
 
-        var appearance = new ToolStripMenuItem("界面风格");
+        var appearance = new ToolStripMenuItem("主题");
         ThemeItems.Clear();
         foreach (var theme in Enum.GetValues<TechTheme>())
         {
@@ -160,27 +160,31 @@ internal static class Program
                 Checked = theme == TechAppearance.Current,
                 CheckOnClick = false,
                 Tag = theme,
-                ForeColor = TechPalette.Text,
+                ForeColor = theme == TechAppearance.Current ? TechPalette.Mint : TechPalette.Text,
                 Padding = new Padding(8, 5, 8, 5)
             };
             item.Click += (_, _) => SelectTheme(theme);
             ThemeItems.Add(item);
             appearance.DropDownItems.Add(item);
         }
+        appearance.DropDown.Renderer = new TechMenuRenderer();
+        appearance.DropDown.BackColor = TechPalette.Surface;
+        appearance.DropDown.ForeColor = TechPalette.Text;
+        appearance.DropDown.Padding = new Padding(0, 6, 0, 6);
         menu.Items.Add(appearance);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(ServiceItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("设置解锁凭据", null, (_, _) => ShowCredentialDialog());
         menu.Items.Add(PairingItem);
-        menu.Items.Add("已配对设备…", null, (_, _) => ShowDevices());
+        menu.Items.Add("已授权设备…", null, (_, _) => ShowDevices());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("蓝牙状态", null, (_, _) => ShowBleStatus());
-        menu.Items.Add("重新开始蓝牙广播", null, (_, _) => RestartBle());
+        menu.Items.Add("重启蓝牙广播", null, (_, _) => RestartBle());
         menu.Items.Add("打开日志目录", null, (_, _) => OpenLogDirectory());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("检查软件更新…", null, (_, _) => ShowUpdateDialog());
-        menu.Items.Add("仓库与使用文档", null, (_, _) => OpenDocumentation());
+        menu.Items.Add("检查更新…", null, (_, _) => ShowUpdateDialog());
+        menu.Items.Add("使用文档", null, (_, _) => OpenDocumentation());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => ExitApplication());
 
@@ -222,6 +226,10 @@ internal static class Program
             menu.BackColor = TechPalette.Surface;
             menu.ForeColor = TechPalette.Text;
             UpdateMenuColors(menu.Items);
+            foreach (var item in ThemeItems)
+            {
+                item.ForeColor = item.Checked ? TechPalette.Mint : TechPalette.Text;
+            }
             menu.Invalidate(true);
         }
 
@@ -363,7 +371,7 @@ internal static class Program
                 return;
             }
 
-            ServiceItem.Text = "服务状态：运行中";
+            ServiceItem.Text = "服务：运行中";
             ServiceItem.ForeColor = TechPalette.Success;
 
             var pairing = snapshot.Pairing;
@@ -374,7 +382,7 @@ internal static class Program
                 return;
             }
 
-            PairingItem.Text = $"配对 PIN：{pairing.Pin}";
+            PairingItem.Text = $"配对 PIN：{FormatPin(pairing.Pin)}";
             if (pairing.Pin == _lastNotifiedPin)
             {
                 return;
@@ -457,7 +465,7 @@ internal static class Program
 
     private static void MarkServiceOffline()
     {
-        ServiceItem.Text = "服务状态：未运行";
+        ServiceItem.Text = "服务：未运行";
         ServiceItem.ForeColor = TechPalette.Danger;
         PairingItem.Text = "配对新设备…";
         _lastNotifiedPin = null;

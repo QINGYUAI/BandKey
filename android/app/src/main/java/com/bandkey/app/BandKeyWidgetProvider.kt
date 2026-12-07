@@ -87,29 +87,39 @@ class BandKeyWidgetProvider : AppWidgetProvider() {
             val config = BackgroundUnlock.config(context)
             val paired = pairing != null && pairing.deviceId.isNotBlank()
 
+            val compact = mini || small
             views.setTextViewText(
                 R.id.widget_device,
-                if (paired) {
-                    "已配对 · ${pairing?.deviceName?.ifBlank { config.deviceName } ?: config.deviceName}"
-                } else {
-                    "未配对 · 打开应用完成配对"
+                when {
+                    paired && compact -> "已配对"
+                    paired -> {
+                        "已配对 · ${pairing?.deviceName?.ifBlank { config.deviceName } ?: config.deviceName}"
+                    }
+                    else -> "未配对"
                 }
             )
-            views.setTextViewText(R.id.widget_badge_on, "READY")
-            views.setTextViewText(R.id.widget_badge_off, "SETUP")
-            val showReadyBadge = paired && !mini
+            views.setTextViewText(R.id.widget_badge_on, "就绪")
+            views.setTextViewText(R.id.widget_badge_off, "待设置")
+            val showBadge = !mini && (!small || currentWidth >= 150)
+            val showReadyBadge = paired && showBadge
+            val showSetupBadge = !paired && showBadge
             views.setViewVisibility(
                 R.id.widget_badge_on,
                 if (showReadyBadge) android.view.View.VISIBLE else android.view.View.GONE
             )
             views.setViewVisibility(
                 R.id.widget_badge_off,
-                if (!paired && !mini) android.view.View.VISIBLE else android.view.View.GONE
+                if (showSetupBadge) android.view.View.VISIBLE else android.view.View.GONE
             )
 
+            val toggleVisible = !mini && (!small || currentHeight >= 170)
             views.setTextViewText(
                 R.id.widget_nfc,
-                "NFC 钥匙 $nfcCount 张 · 自动解锁${if (nfcAuto) "开启" else "关闭"}"
+                if (toggleVisible) {
+                    "NFC 钥匙 $nfcCount 张"
+                } else {
+                    "NFC ${if (nfcAuto) "开" else "关"} · 钥匙 $nfcCount 张"
+                }
             )
 
             val unlockPrefs = BackgroundUnlock.prefs(context)
@@ -118,9 +128,9 @@ class BandKeyWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(
                 R.id.widget_last,
                 if (!lastMessage.isNullOrBlank()) {
-                    "上次 · ${formatTime(lastAt)} · ${lastMessage.take(34)}"
+                    "上次 ${formatTime(lastAt)} · ${lastMessage.take(34)}"
                 } else {
-                    "等待下一次解锁 · ${config.mode.uppercase(Locale.ROOT)}"
+                    "等待下一次解锁"
                 }
             )
             if (mini) {
@@ -156,11 +166,15 @@ class BandKeyWidgetProvider : AppWidgetProvider() {
             )
             views.setTextViewText(
                 R.id.widget_toggle,
-                "NFC 自动：${if (nfcAuto) "开" else "关"}"
+                if (compact) {
+                    "NFC ${if (nfcAuto) "开" else "关"}"
+                } else {
+                    "NFC 自动：${if (nfcAuto) "开" else "关"}"
+                }
             )
             views.setTextColor(
                 R.id.widget_toggle,
-                if (nfcAuto) Bk.Mint.toArgb() else Bk.Muted.toArgb()
+                if (nfcAuto) Bk.Good.toArgb() else Bk.Muted.toArgb()
             )
 
             views.setOnClickPendingIntent(
@@ -266,7 +280,7 @@ class BandKeyWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.widget_brand, Bk.Mint.toArgb())
             views.setTextColor(R.id.widget_secure_label, Bk.Mint.toArgb())
             views.setTextColor(R.id.widget_device, Bk.Text.toArgb())
-            views.setTextColor(R.id.widget_badge_on, Bk.Mint.toArgb())
+            views.setTextColor(R.id.widget_badge_on, Bk.Good.toArgb())
             views.setTextColor(R.id.widget_badge_off, Bk.Amber.toArgb())
             views.setTextColor(R.id.widget_nfc, Bk.Muted.toArgb())
             views.setTextColor(R.id.widget_last, Bk.Dim.toArgb())

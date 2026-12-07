@@ -7,9 +7,9 @@ namespace BandKeyTray;
 
 internal class TechCard : Panel
 {
-    public Color CardColor { get; set; } = TechPalette.Surface;
+    public Color CardColor { get; set; } = TechPalette.SurfaceAlt;
     public Color OutlineColor { get; set; } = TechPalette.BorderSoft;
-    public int Radius { get; set; } = 12;
+    public int Radius { get; set; } = 16;
 
     public TechCard()
     {
@@ -26,31 +26,32 @@ internal class TechCard : Panel
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
-        // 卡片自行绘制背景，避免透明 Panel 先擦掉父级渐变。
+        // 子控件的透明背景会回调这里；必须先铺满卡片底色，否则透明子控件区域会露黑。
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        TechDraw.FillBackdrop(e.Graphics, this);
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using var path = TechDraw.RoundedRect(rect, Radius);
+        using var fill = new SolidBrush(CardColor);
+        e.Graphics.FillPath(fill, path);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        TechDraw.FillBackdrop(e.Graphics, this);
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using var path = TechDraw.RoundedRect(rect, Radius);
-        using var fill = new LinearGradientBrush(
-            rect,
-            TechDraw.Blend(CardColor, TechPalette.BackgroundSoft, 0.28f),
-            CardColor,
-            LinearGradientMode.Vertical);
+        using var fill = new SolidBrush(CardColor);
         e.Graphics.FillPath(fill, path);
-        using var border = new Pen(TechDraw.Alpha(OutlineColor, 150));
+        using var border = new Pen(OutlineColor);
         e.Graphics.DrawPath(border, path);
     }
 }
 
 internal sealed class TechStatusPill : Control
 {
-    private readonly System.Windows.Forms.Timer _animation = new() { Interval = 40 };
     private string _statusText = "检查中";
     private Color _tone = TechPalette.Muted;
-    private float _phase;
 
     public string StatusText
     {
@@ -88,274 +89,48 @@ internal sealed class TechStatusPill : Control
             ControlStyles.SupportsTransparentBackColor,
             true);
         BackColor = Color.Transparent;
-        Font = TechPalette.BodyBold;
-        Height = 32;
-        Width = 126;
-        _animation.Tick += (_, _) =>
-        {
-            _phase = (_phase + 0.08f) % 1f;
-            Invalidate();
-        };
+        Font = TechPalette.SmallBold;
+        Height = 28;
+        Width = 96;
         ResizeToText();
     }
 
     public void SetStatus(string text, Color tone)
     {
-        StatusText = text;
-        Tone = tone;
-        if (TechMotion.Enabled && IsHandleCreated)
-        {
-            _animation.Start();
-        }
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        if (TechMotion.Enabled)
-        {
-            _animation.Start();
-        }
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            _animation.Dispose();
-        }
-
-        base.Dispose(disposing);
+        _statusText = text;
+        _tone = tone;
+        ResizeToText();
+        Invalidate();
     }
 
     private void ResizeToText()
     {
         var measured = TextRenderer.MeasureText(_statusText, Font);
-        Width = Math.Max(108, measured.Width + 46);
+        Width = Math.Max(84, measured.Width + 36);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        TechDraw.FillBackdrop(e.Graphics, this);
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using var path = TechDraw.RoundedRect(rect, Height / 2f);
-        using var fill = new SolidBrush(TechDraw.Alpha(_tone, 19));
+        var soft = _tone == TechPalette.Mint || _tone == TechPalette.Success
+            ? TechPalette.AccentSoft
+            : TechDraw.Blend(TechPalette.Surface, _tone, 0.12f);
+        using var fill = new SolidBrush(soft);
         e.Graphics.FillPath(fill, path);
-        using var border = new Pen(TechDraw.Alpha(_tone, 64));
-        e.Graphics.DrawPath(border, path);
 
-        var pulse = TechMotion.Enabled
-            ? 0.5f + 0.5f * MathF.Sin(_phase * MathF.PI * 2f)
-            : 0.45f;
-        using var glow = new SolidBrush(TechDraw.Alpha(_tone, (int)(10 + 34 * pulse)));
-        e.Graphics.FillEllipse(glow, 15 - 3 * pulse, Height / 2f - 4f - 3 * pulse, 10 + 6 * pulse, 10 + 6 * pulse);
         using var dot = new SolidBrush(_tone);
-        e.Graphics.FillEllipse(dot, 16, Height / 2f - 3.5f, 7f, 7f);
+        e.Graphics.FillEllipse(dot, 12f, Height / 2f - 3.5f, 7f, 7f);
 
         TextRenderer.DrawText(
             e.Graphics,
             _statusText,
             Font,
-            new Rectangle(32, 0, Width - 40, Height),
+            new Rectangle(25, 0, Width - 33, Height),
             _tone,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-    }
-}
-
-internal sealed class TechMiniRing : Control
-{
-    private readonly System.Windows.Forms.Timer _animation = new() { Interval = 33 };
-    private float _target = 1f;
-    private float _display = 1f;
-    private float _phase;
-    private string _centerValue = "3/3";
-    private string _centerCaption = "READY";
-    private Color _tone = TechPalette.Mint;
-
-    public float Value
-    {
-        get => _target;
-        set
-        {
-            _target = Math.Clamp(value, 0f, 1f);
-            if (!TechMotion.Enabled || !IsHandleCreated)
-            {
-                _display = _target;
-                Invalidate();
-                return;
-            }
-
-            _animation.Start();
-        }
-    }
-
-    public string CenterValue
-    {
-        get => _centerValue;
-        set
-        {
-            _centerValue = value;
-            Invalidate();
-        }
-    }
-
-    public string CenterCaption
-    {
-        get => _centerCaption;
-        set
-        {
-            _centerCaption = value;
-            Invalidate();
-        }
-    }
-
-    public Color Tone
-    {
-        get => _tone;
-        set
-        {
-            _tone = value;
-            Invalidate();
-        }
-    }
-
-    public TechMiniRing()
-    {
-        SetStyle(
-            ControlStyles.AllPaintingInWmPaint |
-            ControlStyles.UserPaint |
-            ControlStyles.OptimizedDoubleBuffer |
-            ControlStyles.ResizeRedraw |
-            ControlStyles.SupportsTransparentBackColor,
-            true);
-        BackColor = Color.Transparent;
-        Size = new Size(116, 116);
-        _animation.Tick += (_, _) =>
-        {
-            _display += (_target - _display) * 0.12f;
-            _phase = (_phase + 0.012f) % 1f;
-            if (Math.Abs(_target - _display) < 0.002f && !TechMotion.Enabled)
-            {
-                _display = _target;
-                _animation.Stop();
-            }
-
-            Invalidate();
-        };
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        if (TechMotion.Enabled)
-        {
-            _animation.Start();
-        }
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            _animation.Dispose();
-        }
-
-        base.Dispose(disposing);
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var size = Math.Min(Width, Height) - 12f;
-        var bounds = new RectangleF((Width - size) / 2f, (Height - size) / 2f, size, size);
-        var center = new PointF(bounds.Left + size / 2f, bounds.Top + size / 2f);
-        var radius = size / 2f - 5f;
-        var pulse = TechMotion.Enabled
-            ? 0.5f + 0.5f * MathF.Sin(_phase * MathF.PI * 2f)
-            : 0.5f;
-
-        using (var halo = new SolidBrush(TechDraw.Alpha(_tone, (int)(5 + pulse * 7))))
-        {
-            e.Graphics.FillEllipse(halo, bounds);
-        }
-
-        using (var inner = new SolidBrush(TechPalette.BackgroundSoft))
-        {
-            e.Graphics.FillEllipse(inner, RectangleF.Inflate(bounds, -8f, -8f));
-        }
-
-        DrawTicks(e.Graphics, center, radius + 5f);
-
-        const float segmentSweep = 94f;
-        const float segmentStep = 103f;
-        var filledSegments = _display * 3f;
-        for (var index = 0; index < 3; index++)
-        {
-            var start = -90f + index * segmentStep;
-            using (var track = new Pen(TechDraw.Alpha(_tone, 22), 3.2f))
-            {
-                track.StartCap = LineCap.Round;
-                track.EndCap = LineCap.Round;
-                e.Graphics.DrawArc(track, ArcRect(center, radius), start, segmentSweep);
-            }
-
-            var segmentFill = Math.Clamp(filledSegments - index, 0f, 1f);
-            if (segmentFill <= 0.001f)
-            {
-                continue;
-            }
-
-            using var glow = new Pen(TechDraw.Alpha(_tone, 24), 8f);
-            glow.StartCap = LineCap.Round;
-            glow.EndCap = LineCap.Round;
-            e.Graphics.DrawArc(glow, ArcRect(center, radius), start, segmentSweep * segmentFill);
-
-            using var arc = new Pen(_tone, 3.7f);
-            arc.StartCap = LineCap.Round;
-            arc.EndCap = LineCap.Round;
-            e.Graphics.DrawArc(arc, ArcRect(center, radius), start, segmentSweep * segmentFill);
-        }
-
-        var centerY = Height / 2f;
-        TextRenderer.DrawText(
-            e.Graphics,
-            _centerValue,
-            TechPalette.RingValue,
-            new Rectangle(0, (int)centerY - 28, Width, 34),
-            _tone,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(
-            e.Graphics,
-            _centerCaption,
-            TechPalette.Caption,
-            new Rectangle(0, (int)centerY + 9, Width, 18),
-            TechPalette.Muted,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-    }
-
-    private void DrawTicks(Graphics graphics, PointF center, float radius)
-    {
-        for (var index = 0; index < 60; index++)
-        {
-            var angle = (index * 6f - 90f) * MathF.PI / 180f;
-            var major = index % 5 == 0;
-            var outer = radius;
-            var inner = radius - (major ? 3.2f : 1.7f);
-            using var pen = new Pen(
-                TechDraw.Alpha(_tone, major ? 45 : 22),
-                major ? 1.1f : 0.8f);
-            graphics.DrawLine(
-                pen,
-                center.X + MathF.Cos(angle) * inner,
-                center.Y + MathF.Sin(angle) * inner,
-                center.X + MathF.Cos(angle) * outer,
-                center.Y + MathF.Sin(angle) * outer);
-        }
-    }
-
-    private static RectangleF ArcRect(PointF center, float radius)
-    {
-        return new RectangleF(center.X - radius, center.Y - radius, radius * 2f, radius * 2f);
     }
 }
 
@@ -405,42 +180,147 @@ internal sealed class TechMetric : Control
             ControlStyles.SupportsTransparentBackColor,
             true);
         BackColor = Color.Transparent;
-        Height = 84;
+        Height = 72;
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using var path = TechDraw.RoundedRect(rect, 12f);
-        using var fill = new LinearGradientBrush(
-            rect,
-            TechPalette.SurfaceAlt,
-            TechPalette.Surface,
-            LinearGradientMode.Vertical);
-        e.Graphics.FillPath(fill, path);
-        using var border = new Pen(TechPalette.BorderSoft);
-        e.Graphics.DrawPath(border, path);
-
-        using var glow = new SolidBrush(TechDraw.Alpha(_tone, 18));
-        e.Graphics.FillEllipse(glow, Width - 28, 10, 18, 18);
-        using var dot = new SolidBrush(TechDraw.Alpha(_tone, 190));
-        e.Graphics.FillEllipse(dot, Width - 22, 16, 6, 6);
-
         TextRenderer.DrawText(
             e.Graphics,
             _caption,
-            TechPalette.Body,
-            new Rectangle(16, 12, Width - 46, 22),
+            TechPalette.MetricCaption,
+            new Rectangle(14, 12, Width - 28, 18),
             TechPalette.Muted,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         TextRenderer.DrawText(
             e.Graphics,
             _value,
             TechPalette.MetricValue,
-            new Rectangle(15, 39, Width - 30, 31),
+            new Rectangle(14, 30, Width - 28, 26),
             _tone,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+    }
+}
+
+internal sealed class TechReadyCard : Control
+{
+    private string _title = "正在检查解锁链路";
+    private string _detail = "正在读取服务与凭据状态";
+    private string _score = "0 / 3";
+    private Color _tone = TechPalette.Muted;
+
+    public string Title
+    {
+        get => _title;
+        set
+        {
+            _title = value;
+            Invalidate();
+        }
+    }
+
+    public string Detail
+    {
+        get => _detail;
+        set
+        {
+            _detail = value;
+            Invalidate();
+        }
+    }
+
+    public string Score
+    {
+        get => _score;
+        set
+        {
+            _score = value;
+            Invalidate();
+        }
+    }
+
+    public Color Tone
+    {
+        get => _tone;
+        set
+        {
+            _tone = value;
+            Invalidate();
+        }
+    }
+
+    public TechReadyCard()
+    {
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.UserPaint |
+            ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.ResizeRedraw |
+            ControlStyles.SupportsTransparentBackColor,
+            true);
+        BackColor = Color.Transparent;
+        Height = 80;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        TechDraw.FillBackdrop(e.Graphics, this);
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using var path = TechDraw.RoundedRect(rect, 16f);
+        var good = _tone == TechPalette.Mint || _tone == TechPalette.Success;
+        var soft = good
+            ? TechPalette.AccentSoft
+            : TechDraw.Blend(TechPalette.Surface, _tone, 0.12f);
+        using (var fill = new SolidBrush(soft))
+        {
+            e.Graphics.FillPath(fill, path);
+        }
+
+        var plateRect = new RectangleF(16, Height / 2f - 22f, 44, 44);
+        using (var platePath = TechDraw.RoundedRect(plateRect, 14f))
+        {
+            using var plateFill = new SolidBrush(TechPalette.Surface);
+            e.Graphics.FillPath(plateFill, platePath);
+            using var plateBorder = new Pen(TechPalette.BorderSoft);
+            e.Graphics.DrawPath(plateBorder, platePath);
+        }
+
+        using (var shield = new Pen(_tone, 1.7f) { LineJoin = LineJoin.Round })
+        {
+            TechDraw.DrawShield(
+                e.Graphics,
+                shield,
+                new RectangleF(28.5f, Height / 2f - 12f, 19, 24),
+                check: true);
+        }
+
+        const int textLeft = 74;
+        var scoreWidth = TextRenderer.MeasureText(_score, TechPalette.MetricValue).Width;
+        var textWidth = Math.Max(40, Width - textLeft - scoreWidth - 58);
+        TextRenderer.DrawText(
+            e.Graphics,
+            _title,
+            TechPalette.BodyBold,
+            new Rectangle(textLeft, (int)(Height / 2f) - 20, textWidth, 21),
+            TechPalette.Text,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(
+            e.Graphics,
+            _detail,
+            TechPalette.Micro,
+            new Rectangle(textLeft, (int)(Height / 2f) + 1, textWidth, 18),
+            TechPalette.Muted,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+
+        TextRenderer.DrawText(
+            e.Graphics,
+            _score,
+            TechPalette.MetricValue,
+            new Rectangle(Width - scoreWidth - 18, 0, scoreWidth + 2, Height),
+            _tone,
+            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     }
 }
 
@@ -507,15 +387,19 @@ internal sealed class TechDeviceCard : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        TechDraw.FillBackdrop(e.Graphics, this);
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using var path = TechDraw.RoundedRect(rect, 11f);
-        using var fill = new SolidBrush(TechPalette.Surface);
+        using var path = TechDraw.RoundedRect(rect, 12f);
+        using var fill = new SolidBrush(TechPalette.SurfaceAlt);
         e.Graphics.FillPath(fill, path);
         using var border = new Pen(TechPalette.BorderSoft);
         e.Graphics.DrawPath(border, path);
 
         var iconRect = new RectangleF(13, 14, 34, 34);
-        using var iconFill = new SolidBrush(TechDraw.Alpha(_tone, 16));
+        using var iconFill = new SolidBrush(
+            _tone == TechPalette.Mint || _tone == TechPalette.Success
+                ? TechPalette.AccentSoft
+                : TechDraw.Blend(TechPalette.Surface, _tone, 0.12f));
         using var iconPath = TechDraw.RoundedRect(iconRect, 9f);
         e.Graphics.FillPath(iconFill, iconPath);
 
@@ -541,10 +425,11 @@ internal sealed class TechDeviceCard : Control
         var badgeWidth = TextRenderer.MeasureText(_badge, TechPalette.BodyBold).Width + 20;
         var badgeRect = new RectangleF(Width - badgeWidth - 14, Height / 2f - 11f, badgeWidth, 22f);
         using var badgePath = TechDraw.RoundedRect(badgeRect, 11f);
-        using var badgeFill = new SolidBrush(TechDraw.Alpha(_tone, 18));
+        using var badgeFill = new SolidBrush(
+            _tone == TechPalette.Mint || _tone == TechPalette.Success
+                ? TechPalette.AccentSoft
+                : TechDraw.Blend(TechPalette.SurfaceAlt, _tone, 0.14f));
         e.Graphics.FillPath(badgeFill, badgePath);
-        using var badgeBorder = new Pen(TechDraw.Alpha(_tone, 70));
-        e.Graphics.DrawPath(badgeBorder, badgePath);
         TextRenderer.DrawText(
             e.Graphics,
             _badge,
@@ -595,7 +480,7 @@ internal sealed class TechDeviceList : Control
             ControlStyles.ResizeRedraw |
             ControlStyles.Selectable,
             true);
-        BackColor = TechPalette.Surface;
+        BackColor = TechPalette.SurfaceAlt;
         TabStop = true;
         AccessibleName = "已授权设备列表";
     }
@@ -674,15 +559,16 @@ internal sealed class TechDeviceList : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        TechDraw.FillBackdrop(e.Graphics, this);
         var bounds = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using var outer = TechDraw.RoundedRect(bounds, 11f);
-        using (var fill = new SolidBrush(TechPalette.Surface))
+        using var outer = TechDraw.RoundedRect(bounds, 12f);
+        using (var fill = new SolidBrush(TechPalette.SurfaceAlt))
         {
             e.Graphics.FillPath(fill, outer);
         }
 
         var previousClip = e.Graphics.Clip;
-        using (var clip = TechDraw.RoundedRect(bounds, 11f))
+        using (var clip = TechDraw.RoundedRect(bounds, 12f))
         {
             e.Graphics.SetClip(clip, CombineMode.Intersect);
             DrawHeader(e.Graphics);
@@ -714,7 +600,7 @@ internal sealed class TechDeviceList : Control
 
     private void DrawHeader(Graphics graphics)
     {
-        using var header = new SolidBrush(TechPalette.SurfaceAlt);
+        using var header = new SolidBrush(TechPalette.Surface);
         graphics.FillRectangle(header, 1, 1, Width - 2, HeaderHeight - 1);
         using var line = new Pen(TechPalette.BorderSoft);
         graphics.DrawLine(line, 1, HeaderHeight - 1, Width - 2, HeaderHeight - 1);
@@ -761,14 +647,14 @@ internal sealed class TechDeviceList : Control
 
             if (selected)
             {
-                using var selectedFill = new SolidBrush(TechDraw.Alpha(TechPalette.Mint, 17));
+                using var selectedFill = new SolidBrush(TechPalette.AccentSoft);
                 graphics.FillRectangle(selectedFill, rowRect);
                 using var accent = new SolidBrush(TechPalette.Mint);
                 graphics.FillRectangle(accent, rowRect.Left, rowRect.Top + 4, 2, rowRect.Height - 8);
             }
             else if (hovered)
             {
-                using var hoverFill = new SolidBrush(TechDraw.Alpha(TechPalette.Mint, 8));
+                using var hoverFill = new SolidBrush(TechDraw.Blend(TechPalette.SurfaceAlt, TechPalette.Mint, 0.05f));
                 graphics.FillRectangle(hoverFill, rowRect);
             }
 
@@ -805,7 +691,7 @@ internal sealed class TechDeviceList : Control
         var filledBottom = HeaderHeight + availableRows * RowHeight;
         if (filledBottom < Height)
         {
-            using var empty = new SolidBrush(TechPalette.Surface);
+            using var empty = new SolidBrush(TechPalette.SurfaceAlt);
             graphics.FillRectangle(empty, 1, filledBottom, Width - 2, Height - filledBottom - 1);
         }
     }
@@ -885,7 +771,7 @@ internal sealed class TechPinDisplay : Control
 {
     private readonly System.Windows.Forms.Timer _animation = new() { Interval = 33 };
     private string _pin = "";
-    private string _caption = "ONE-TIME PAIRING CODE";
+    private string _caption = "一次性配对码";
     private Color _tone = TechPalette.Mint;
     private long _startedAt;
 
@@ -962,49 +848,26 @@ internal sealed class TechPinDisplay : Control
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        TechDraw.FillBackdrop(e.Graphics, this);
 
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using var path = TechDraw.RoundedRect(rect, 13f);
-        using var fill = new LinearGradientBrush(
-            rect,
-            TechPalette.BackgroundSoft,
-            TechPalette.Surface,
-            LinearGradientMode.Vertical);
+        using var path = TechDraw.RoundedRect(rect, 14f);
+        using var fill = new SolidBrush(TechPalette.SurfaceAlt);
         e.Graphics.FillPath(fill, path);
-        using var border = new Pen(TechDraw.Alpha(_tone, 55));
+        using var border = new Pen(TechPalette.BorderSoft);
         e.Graphics.DrawPath(border, path);
 
         var elapsed = Math.Max(0f, (Environment.TickCount64 - _startedAt) / 1000f);
-        var breath = TechMotion.Enabled
-            ? 0.5f + 0.5f * MathF.Sin(elapsed * 1.45f)
-            : 0.35f;
-        using (var glowPath = new GraphicsPath())
-        {
-            glowPath.AddEllipse(Width * 0.18f, Height * 0.28f, Width * 0.64f, Height * 0.54f);
-            using var glow = new PathGradientBrush(glowPath)
-            {
-                CenterColor = TechDraw.Alpha(_tone, (int)(12 + 10 * breath)),
-                SurroundColors = new[] { Color.Transparent }
-            };
-            e.Graphics.FillPath(glow, glowPath);
-        }
 
         TextRenderer.DrawText(
             e.Graphics,
             _caption,
-            TechPalette.Caption,
+            TechPalette.SmallBold,
             new Rectangle(0, 17, Width, 20),
-            TechPalette.Dim,
+            TechPalette.Muted,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
         DrawPin(e.Graphics, elapsed);
-
-        if (TechMotion.Enabled)
-        {
-            var scanY = 31f + (Height - 52f) * ((elapsed * 0.12f) % 1f);
-            using var scan = new Pen(TechDraw.Alpha(_tone, 12), 1f);
-            e.Graphics.DrawLine(scan, 24, scanY, Width - 24, scanY);
-        }
     }
 
     private void DrawPin(Graphics graphics, float elapsed)
@@ -1073,9 +936,20 @@ internal sealed class TechActionButton : Button
     private float _hoverAmount;
     private float _pressAmount;
     private string? _subText;
+    private Color? _accent;
 
     public bool Primary { get; set; }
-    public Color? Accent { get; set; }
+
+    public Color? Accent
+    {
+        get => _accent;
+        set
+        {
+            _accent = value;
+            Invalidate();
+        }
+    }
+
     public TechActionGlyph Glyph { get; set; } = TechActionGlyph.Key;
 
     public string? SubText
@@ -1103,7 +977,7 @@ internal sealed class TechActionButton : Button
         ForeColor = TechPalette.Text;
         Font = TechPalette.Button;
         Cursor = Cursors.Hand;
-        Height = 48;
+        Height = 56;
         UseVisualStyleBackColor = false;
         _animation.Tick += (_, _) => StepAnimation();
     }
@@ -1135,6 +1009,12 @@ internal sealed class TechActionButton : Button
         _pressed = false;
         StartAnimation();
         base.OnMouseUp(mevent);
+    }
+
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        Invalidate();
+        base.OnEnabledChanged(e);
     }
 
     protected override void Dispose(bool disposing)
@@ -1181,106 +1061,121 @@ internal sealed class TechActionButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var scale = 1f - _pressAmount * 0.018f;
+        TechDraw.FillBackdrop(e.Graphics, this);
+        var scale = 1f - _pressAmount * 0.015f;
         e.Graphics.TranslateTransform(Width / 2f, Height / 2f);
         e.Graphics.ScaleTransform(scale, scale);
         e.Graphics.TranslateTransform(-Width / 2f, -Height / 2f);
 
         var accent = Accent ?? TechPalette.Mint;
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using var path = TechDraw.RoundedRect(rect, 12f);
-        var iconPlate = new RectangleF(14, Height / 2f - 18f, 36, 36);
-        using var iconPlatePath = TechDraw.RoundedRect(iconPlate, 10f);
+        var primary = Primary && Enabled;
 
-        if (Primary && Enabled)
+        if (primary)
         {
-            var fill = new LinearGradientBrush(
-                rect,
-                TechDraw.Blend(TechPalette.Mint, TechPalette.MintDeep, _hoverAmount * 0.2f),
+            using var path = TechDraw.RoundedRect(rect, 15f);
+            var fillColor = TechDraw.Blend(
+                TechPalette.Mint,
                 TechPalette.MintDeep,
-                LinearGradientMode.Horizontal);
-            using (fill)
-            {
-                e.Graphics.FillPath(fill, path);
-            }
+                _hoverAmount * 0.18f + _pressAmount * 0.2f);
+            using var fill = new SolidBrush(fillColor);
+            e.Graphics.FillPath(fill, path);
 
-            using (var plateFill = new SolidBrush(TechDraw.Alpha(TechPalette.Background, 22)))
-            {
-                e.Graphics.FillPath(plateFill, iconPlatePath);
-            }
-
-            DrawGlyph(e.Graphics, TechPalette.AccentInk, 23, Height / 2f, _pressAmount);
-            DrawText(e.Graphics, TechPalette.AccentInk, TechPalette.AccentInk);
+            DrawGlyph(e.Graphics, TechPalette.AccentInk, 20, Height / 2f);
+            DrawText(
+                e.Graphics,
+                TechPalette.AccentInk,
+                Color.FromArgb(205, TechPalette.AccentInk),
+                46);
+            TextRenderer.DrawText(
+                e.Graphics,
+                "›",
+                TechPalette.Chevron,
+                new Rectangle(Width - 36, 0, 24, Height),
+                Color.FromArgb(210, TechPalette.AccentInk),
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
         else
         {
-            using (var fill = new SolidBrush(
-                       TechDraw.Blend(TechPalette.Surface, TechPalette.SurfaceAlt, _hoverAmount)))
+            using var path = TechDraw.RoundedRect(rect, 14f);
+            var baseFill = TechDraw.Blend(
+                TechPalette.SurfaceAlt,
+                accent,
+                _hoverAmount * 0.06f);
+            using (var fill = new SolidBrush(baseFill))
             {
                 e.Graphics.FillPath(fill, path);
             }
 
             using (var border = new Pen(
-                       TechDraw.Blend(
-                           TechDraw.Alpha(accent, 70),
-                           TechDraw.Alpha(accent, 155),
-                           _hoverAmount)))
+                       TechDraw.Blend(TechPalette.BorderSoft, TechDraw.Alpha(accent, 160), _hoverAmount)))
             {
                 e.Graphics.DrawPath(border, path);
             }
 
-            using (var plateFill = new SolidBrush(
-                       TechDraw.Alpha(accent, 12 + (int)(10 * _hoverAmount))))
+            var iconPlate = new RectangleF(12, Height / 2f - 16f, 32, 32);
+            using var iconPlatePath = TechDraw.RoundedRect(iconPlate, 10f);
+            var plateFill = accent == TechPalette.Mint || accent == TechPalette.Success
+                ? TechPalette.AccentSoft
+                : TechDraw.Blend(TechPalette.SurfaceAlt, accent, 0.12f);
+            using (var plate = new SolidBrush(plateFill))
             {
-                e.Graphics.FillPath(plateFill, iconPlatePath);
+                e.Graphics.FillPath(plate, iconPlatePath);
             }
 
-            DrawGlyph(e.Graphics, accent, 23, Height / 2f, _hoverAmount);
+            DrawGlyph(e.Graphics, accent, 19, Height / 2f);
             DrawText(
                 e.Graphics,
-                TechDraw.Blend(TechPalette.Text, accent, _hoverAmount * 0.65f),
-                TechPalette.Dim);
+                Enabled ? TechPalette.Text : TechPalette.Dim,
+                TechPalette.Muted,
+                54);
         }
 
         if (Focused && ShowFocusCues)
         {
-            ControlPaint.DrawFocusRectangle(e.Graphics, ClientRectangle, TechPalette.Mint, Color.Transparent);
+            ControlPaint.DrawFocusRectangle(
+                e.Graphics,
+                Rectangle.Inflate(ClientRectangle, -3, -3),
+                TechPalette.Mint,
+                Color.Transparent);
         }
     }
 
-    private void DrawText(Graphics graphics, Color main, Color sub)
+    private void DrawText(Graphics graphics, Color main, Color sub, int left)
     {
+        var rightPadding = Primary ? 44 : 14;
+        var width = Math.Max(20, Width - left - rightPadding);
         if (string.IsNullOrWhiteSpace(SubText))
         {
             TextRenderer.DrawText(
                 graphics,
                 Text,
                 Font,
-                new Rectangle(62, 0, Width - 76, Height),
+                new Rectangle(left, 0, width, Height),
                 main,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             return;
         }
 
-        const int contentHeight = 42;
+        const int contentHeight = 36;
         var top = (Height - contentHeight) / 2;
         TextRenderer.DrawText(
             graphics,
             Text,
             Font,
-            new Rectangle(62, top, Width - 76, 22),
+            new Rectangle(left, top, width, 20),
             main,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         TextRenderer.DrawText(
             graphics,
             SubText,
-            TechPalette.BodySmall,
-            new Rectangle(62, top + 24, Width - 76, 18),
+            TechPalette.Micro,
+            new Rectangle(left, top + 19, width, 16),
             sub,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 
-    private void DrawGlyph(Graphics graphics, Color color, float x, float centerY, float activity)
+    private void DrawGlyph(Graphics graphics, Color color, float x, float centerY)
     {
         using var pen = new Pen(color, 1.6f)
         {
@@ -1331,12 +1226,6 @@ internal sealed class TechActionButton : Button
                 graphics.DrawLine(pen, x + 14, y + 4, x + 17, y + 7);
                 graphics.DrawLine(pen, x + 12, y + 6, x + 15, y + 9);
                 break;
-        }
-
-        if (activity > 0.15f)
-        {
-            using var glow = new SolidBrush(TechDraw.Alpha(color, (int)(22 * activity)));
-            graphics.FillEllipse(glow, x - 2, y - 11, 24, 24);
         }
     }
 }

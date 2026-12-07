@@ -7,7 +7,7 @@ namespace BandKeyTray;
 internal sealed class TechNfcStrip : Button
 {
     private readonly System.Windows.Forms.Timer _animation = new() { Interval = 15 };
-    private string _kicker = "NFC KEY · WAITING";
+    private string _kicker = "NFC 钥匙 · 等待中";
     private string _value = "等待手机本地验签";
     private string _detail = "NFC 由手机读取";
     private Color _tone = TechPalette.Warning;
@@ -19,7 +19,7 @@ internal sealed class TechNfcStrip : Button
         get => _kicker;
         set
         {
-            _kicker = value;
+            _kicker = NormalizeKicker(value);
             Invalidate();
         }
     }
@@ -98,6 +98,22 @@ internal sealed class TechNfcStrip : Button
         base.Dispose(disposing);
     }
 
+    private static string NormalizeKicker(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return "NFC 钥匙";
+        }
+
+        return value switch
+        {
+            "NFC KEY · WAITING" => "NFC 钥匙 · 等待中",
+            "NFC KEY · OFFLINE" => "NFC 钥匙 · 离线",
+            "NFC KEY · PHONE VERIFIED" => "NFC 钥匙 · 手机已验证",
+            _ => value
+        };
+    }
+
     private void StartAnimation()
     {
         if (!TechMotion.Enabled)
@@ -127,23 +143,27 @@ internal sealed class TechNfcStrip : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        TechDraw.FillBackdrop(e.Graphics, this);
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using var path = TechDraw.RoundedRect(rect, 12f);
-        using var fill = new LinearGradientBrush(
-            rect,
-            TechDraw.Blend(TechPalette.SurfaceAlt, TechPalette.Surface, 0.08f * _hoverAmount),
-            TechDraw.Blend(TechPalette.Surface, TechPalette.SurfaceAlt, 0.28f * _hoverAmount),
-            LinearGradientMode.Horizontal);
-        e.Graphics.FillPath(fill, path);
+        using var path = TechDraw.RoundedRect(rect, 16f);
+        using (var fill = new SolidBrush(
+                   TechDraw.Blend(TechPalette.SurfaceAlt, TechPalette.Field, 0.55f * _hoverAmount)))
+        {
+            e.Graphics.FillPath(fill, path);
+        }
 
-        using (var border = new Pen(TechDraw.Alpha(_tone, 55 + (int)(42 * _hoverAmount))))
+        using (var border = new Pen(
+                   TechDraw.Blend(
+                       TechPalette.BorderSoft,
+                       TechDraw.Alpha(TechPalette.Mint, 120),
+                       _hoverAmount)))
         {
             e.Graphics.DrawPath(border, path);
         }
 
         var iconPlate = new RectangleF(14f, Height / 2f - 18f, 36f, 36f);
-        using var iconPath = TechDraw.RoundedRect(iconPlate, 10f);
-        using (var plateFill = new SolidBrush(TechDraw.Alpha(_tone, 12 + (int)(8 * _hoverAmount))))
+        using (var iconPath = TechDraw.RoundedRect(iconPlate, 11f))
+        using (var plateFill = new SolidBrush(TechDraw.Alpha(_tone, 16)))
         {
             e.Graphics.FillPath(plateFill, iconPath);
         }
@@ -156,8 +176,8 @@ internal sealed class TechNfcStrip : Button
         TextRenderer.DrawText(
             e.Graphics,
             _kicker,
-            TechPalette.Caption,
-            new Rectangle(contentLeft, 8, contentWidth, 17),
+            TechPalette.BodySmall,
+            new Rectangle(contentLeft, 8, contentWidth, 18),
             _tone,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         TextRenderer.DrawText(
@@ -181,7 +201,7 @@ internal sealed class TechNfcStrip : Button
             "查看说明  ›",
             TechPalette.BodySmall,
             new Rectangle(rightLeft, 30, rightWidth, 20),
-            TechDraw.Blend(TechPalette.Dim, _tone, 0.45f + _hoverAmount * 0.35f),
+            TechPalette.Mint,
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
         if (Focused && ShowFocusCues)
