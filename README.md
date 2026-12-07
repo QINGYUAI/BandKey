@@ -4,7 +4,7 @@
 Android 客户端、Windows 服务、Winlogon 凭据提供程序、BLE/局域网通道、托盘程序和
 安装脚本。
 
-> 当前版本：`1.9.0` · [下载最新版](https://github.com/QINGYUAI/BandKey/releases/latest) ·
+> 当前版本：`1.9.1` · [下载最新版](https://github.com/QINGYUAI/BandKey/releases/latest) ·
 > [快速开始](docs/getting-started.md) · [文档索引](docs/README.md)
 
 ## 功能
@@ -207,8 +207,8 @@ dist\latest\BandKey.apk
 ## 版本状态
 
 - 协议版本：v3
-- Android：`1.9.0` / `versionCode 17`
-- Windows Service / Tray：`1.9.0`
+- Android：`1.9.1` / `versionCode 18`
+- Windows Service / Tray：`1.9.1`
 - 最新 Release：[v1.9.0](https://github.com/QINGYUAI/BandKey/releases/tag/v1.9.0)
 
 已知待完善：真实 Winlogon 全链路回归、证书登录、心跳与连接状态可视化、安装包体积
