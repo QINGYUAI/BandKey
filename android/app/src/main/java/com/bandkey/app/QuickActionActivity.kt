@@ -1,16 +1,22 @@
 package com.bandkey.app
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -39,12 +45,18 @@ abstract class QuickActionActivity : ComponentActivity() {
     private lateinit var detailView: TextView
     private lateinit var progressView: ProgressBar
     private lateinit var actionView: TextView
+    private lateinit var iconView: ImageView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureLockScreen()
+        val theme = BkTheme.fromPreference(
+            getSharedPreferences("bandkey", Context.MODE_PRIVATE).getString("ui_theme", null)
+        )
+        Bk.selectTheme(theme)
+        configureLockScreen(theme)
         setContentView(R.layout.activity_quick_action)
         bindViews()
+        applyTheme(theme)
         observeFirstDraw()
         actionView.setOnClickListener {
             finishJob?.cancel()
@@ -91,13 +103,7 @@ abstract class QuickActionActivity : ComponentActivity() {
     protected fun setBadge(value: String, tone: Int = BkColor.MINT) {
         badgeView.text = value
         badgeView.setTextColor(tone)
-        badgeView.setBackgroundResource(
-            if (tone == BkColor.CORAL || tone == BkColor.AMBER) {
-                R.drawable.widget_pill_off
-            } else {
-                R.drawable.widget_pill_on
-            }
-        )
+        badgeView.background = badgeBackground(tone)
     }
 
     protected fun showAction(label: String = "打开 BandKey") {
@@ -223,9 +229,66 @@ abstract class QuickActionActivity : ComponentActivity() {
         detailView = findViewById(R.id.quick_action_detail)
         progressView = findViewById(R.id.quick_action_progress)
         actionView = findViewById(R.id.quick_action_button)
+        iconView = findViewById(R.id.quick_action_icon_image)
     }
 
-    private fun configureLockScreen() {
+    private fun applyTheme(theme: BkTheme) {
+        findViewById<View>(R.id.quick_action_overlay).setBackgroundColor(
+            Color.argb(if (theme.lightSystemBars) 0x36 else 0x66, 0, 0, 0)
+        )
+        findViewById<View>(R.id.quick_action_card).background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Bk.Surface2.toArgb(), Bk.Surface.toArgb())
+        ).apply {
+            cornerRadius = dp(20f).toFloat()
+            setStroke(dp(1f), Bk.Line.toArgb())
+        }
+        findViewById<View>(R.id.quick_action_icon).background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(withAlpha(Bk.Mint.toArgb(), 36))
+            setStroke(dp(1f), withAlpha(Bk.Mint.toArgb(), 120))
+        }
+        findViewById<TextView>(R.id.quick_action_brand).setTextColor(BkColor.MINT)
+        iconView.setColorFilter(BkColor.MINT)
+        findViewById<View>(R.id.quick_action_top_line).background = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(BkColor.MINT, withAlpha(BkColor.MINT, 0))
+        ).apply { cornerRadius = dp(2f).toFloat() }
+        titleView.setTextColor(BkColor.TEXT)
+        statusView.setTextColor(BkColor.TEXT)
+        detailView.setTextColor(BkColor.MUTED)
+        actionView.setTextColor(BkColor.TEXT)
+        actionView.background = secondaryButtonBackground()
+        badgeView.setTextColor(BkColor.MINT)
+        badgeView.background = badgeBackground(BkColor.MINT)
+        progressView.indeterminateTintList = ColorStateList.valueOf(BkColor.MINT)
+    }
+
+    private fun badgeBackground(tone: Int) = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(20f).toFloat()
+        setColor(Bk.Surface2.toArgb())
+        setStroke(dp(1f), tone)
+    }
+
+    private fun secondaryButtonBackground() = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(12f).toFloat()
+        setColor(Bk.Surface2.toArgb())
+        setStroke(dp(1f), Bk.Line.toArgb())
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int = Color.argb(
+        alpha,
+        Color.red(color),
+        Color.green(color),
+        Color.blue(color)
+    )
+
+    private fun dp(value: Float): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun configureLockScreen(theme: BkTheme) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -237,6 +300,10 @@ abstract class QuickActionActivity : ComponentActivity() {
         )
         window.setStatusBarColor(Color.TRANSPARENT)
         window.setNavigationBarColor(Color.TRANSPARENT)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = theme.lightSystemBars
+            isAppearanceLightNavigationBars = theme.lightSystemBars
+        }
     }
 
     private fun openApp() {
@@ -248,10 +315,10 @@ abstract class QuickActionActivity : ComponentActivity() {
     }
 
     protected object BkColor {
-        val TEXT = Color.parseColor("#EDF6FA")
-        val MUTED = Color.parseColor("#8A9BAE")
-        val MINT = Color.parseColor("#63F2CF")
-        val AMBER = Color.parseColor("#FFB86B")
-        val CORAL = Color.parseColor("#FF6B81")
+        val TEXT get() = Bk.Text.toArgb()
+        val MUTED get() = Bk.Muted.toArgb()
+        val MINT get() = Bk.Mint.toArgb()
+        val AMBER get() = Bk.Amber.toArgb()
+        val CORAL get() = Bk.Coral.toArgb()
     }
 }

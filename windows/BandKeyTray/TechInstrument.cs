@@ -1209,8 +1209,8 @@ internal sealed class TechActionButton : Button
                 e.Graphics.FillPath(plateFill, iconPlatePath);
             }
 
-            DrawGlyph(e.Graphics, TechPalette.Background, 23, Height / 2f, _pressAmount);
-            DrawText(e.Graphics, TechPalette.Background, TechPalette.Background);
+            DrawGlyph(e.Graphics, TechPalette.AccentInk, 23, Height / 2f, _pressAmount);
+            DrawText(e.Graphics, TechPalette.AccentInk, TechPalette.AccentInk);
         }
         else
         {

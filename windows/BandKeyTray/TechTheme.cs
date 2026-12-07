@@ -7,29 +7,29 @@ namespace BandKeyTray;
 
 internal static class TechPalette
 {
-    public static readonly Color Background = Color.FromArgb(5, 7, 11);
-    public static readonly Color BackgroundSoft = Color.FromArgb(8, 12, 18);
-    public static readonly Color Surface = Color.FromArgb(13, 19, 28);
-    public static readonly Color SurfaceAlt = Color.FromArgb(17, 26, 38);
-    public static readonly Color Field = Color.FromArgb(8, 13, 21);
-    public static readonly Color Border = Color.FromArgb(40, 64, 77);
-    public static readonly Color BorderSoft = Color.FromArgb(22, 36, 47);
-    public static readonly Color Mint = Color.FromArgb(99, 242, 207);
-    public static readonly Color MintDeep = Color.FromArgb(46, 211, 176);
-    public static readonly Color Cyan = Mint;
-    public static readonly Color CyanDeep = MintDeep;
-    public static readonly Color Violet = Color.FromArgb(139, 92, 246);
-    public static readonly Color VioletBright = Color.FromArgb(124, 92, 255);
-    public static readonly Color Text = Color.FromArgb(232, 248, 247);
-    public static readonly Color Muted = Color.FromArgb(143, 163, 175);
-    public static readonly Color Dim = Color.FromArgb(92, 108, 125);
-    public static readonly Color Success = Mint;
-    public static readonly Color Warning = Color.FromArgb(245, 185, 85);
-    public static readonly Color Danger = Color.FromArgb(255, 107, 129);
-
-    public static readonly Color Ready = Mint;
-    public static readonly Color Identity = Violet;
-    public static readonly Color Waiting = Warning;
+    public static Color Background => TechAppearance.Palette.Background;
+    public static Color BackgroundSoft => TechAppearance.Palette.BackgroundSoft;
+    public static Color Surface => TechAppearance.Palette.Surface;
+    public static Color SurfaceAlt => TechAppearance.Palette.SurfaceAlt;
+    public static Color Field => TechAppearance.Palette.Field;
+    public static Color Border => TechAppearance.Palette.Border;
+    public static Color BorderSoft => TechAppearance.Palette.BorderSoft;
+    public static Color Mint => TechAppearance.Palette.Mint;
+    public static Color MintDeep => TechAppearance.Palette.MintDeep;
+    public static Color Cyan => TechAppearance.Palette.Cyan;
+    public static Color CyanDeep => TechAppearance.Palette.CyanDeep;
+    public static Color Violet => TechAppearance.Palette.Violet;
+    public static Color VioletBright => TechAppearance.Palette.VioletBright;
+    public static Color Text => TechAppearance.Palette.Text;
+    public static Color Muted => TechAppearance.Palette.Muted;
+    public static Color Dim => TechAppearance.Palette.Dim;
+    public static Color Success => TechAppearance.Palette.Success;
+    public static Color Warning => TechAppearance.Palette.Warning;
+    public static Color Danger => TechAppearance.Palette.Danger;
+    public static Color Ready => TechAppearance.Palette.Ready;
+    public static Color Identity => TechAppearance.Palette.Identity;
+    public static Color Waiting => TechAppearance.Palette.Waiting;
+    public static Color AccentInk => TechAppearance.Palette.AccentInk;
 
     public static readonly Font Body = new("Microsoft YaHei UI", 9.5f);
     public static readonly Font BodyBold = new("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
@@ -613,7 +613,7 @@ internal sealed class TechButton : Button
                 e.Graphics.DrawPath(glow, path);
             }
 
-            textColor = TechPalette.Background;
+            textColor = TechPalette.AccentInk;
         }
         else
         {

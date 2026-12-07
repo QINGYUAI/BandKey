@@ -8,6 +8,7 @@
     android:padding="10dp">
 
     <TextView
+        android:id="@+id/widget_top_line"
         android:layout_width="match_parent"
         android:layout_height="2dp"
         android:background="@drawable/widget_top_line" />
@@ -20,11 +21,13 @@
         android:orientation="horizontal">
 
         <FrameLayout
+        android:id="@+id/widget_icon_primary"
             android:layout_width="26dp"
             android:layout_height="26dp"
             android:background="@drawable/widget_icon_bg">
 
             <ImageView
+        android:id="@+id/widget_lock_primary"
                 android:layout_width="15dp"
                 android:layout_height="15dp"
                 android:layout_gravity="center"
@@ -40,6 +43,7 @@
             android:orientation="vertical">
 
             <TextView
+        android:id="@+id/widget_brand"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
@@ -127,11 +131,13 @@
         android:visibility="gone">
 
         <FrameLayout
+        android:id="@+id/widget_icon_center"
             android:layout_width="36dp"
             android:layout_height="36dp"
             android:background="@drawable/widget_icon_bg">
 
             <ImageView
+        android:id="@+id/widget_lock_center"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
                 android:layout_gravity="center"
@@ -140,6 +146,7 @@
         </FrameLayout>
 
         <TextView
+        android:id="@+id/widget_secure_label"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"

@@ -118,12 +118,11 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
 
         val prefs = getSharedPreferences("bandkey", Context.MODE_PRIVATE)
+        val savedTheme = BkTheme.fromPreference(prefs.getString("ui_theme", null))
+        Bk.selectTheme(savedTheme)
+        applySystemBarStyle(savedTheme)
         val savedUrl = prefs.getString("server_url", null)
         val savedMode = prefs.getString("transport_mode", null)
             ?.takeIf { it == "ble" || it == "wifi" }
@@ -137,9 +136,16 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
         ensureBlePermissions()
 
         setContent {
-            BandKeyTheme {
+            BandKeyTheme(Bk.theme) {
                 BandKeyScreen(
                     initialMode = savedMode,
+                    initialTheme = savedTheme,
+                    onThemeChange = { value ->
+                        Bk.selectTheme(value)
+                        applySystemBarStyle(value)
+                        prefs.edit().putString("ui_theme", value.preferenceKey).apply()
+                        BandKeyWidgetProvider.refresh(this@MainActivity)
+                    },
                     initialUrl = savedUrl.orEmpty(),
                     initialDeviceName = savedDeviceName,
                     initialUnlockChannel = savedUnlockChannel,
@@ -168,6 +174,16 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
                 )
             }
         }
+    }
+
+    private fun applySystemBarStyle(theme: BkTheme) {
+        val transparent = android.graphics.Color.TRANSPARENT
+        val style = if (theme.lightSystemBars) {
+            SystemBarStyle.light(transparent, transparent)
+        } else {
+            SystemBarStyle.dark(transparent)
+        }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 
     override fun onResume() {
@@ -369,6 +385,8 @@ private data class NfcOverwriteTarget(
 @Composable
 private fun BandKeyScreen(
     initialMode: String,
+    initialTheme: BkTheme,
+    onThemeChange: (BkTheme) -> Unit,
     initialUrl: String,
     initialDeviceName: String,
     initialUnlockChannel: String,
@@ -390,6 +408,7 @@ private fun BandKeyScreen(
     val nfcKeyStore = remember { NfcKeyStore(context) }
 
     var tab by remember { mutableStateOf(MainTab.UNLOCK) }
+    var theme by remember { mutableStateOf(initialTheme) }
     var mode by remember { mutableStateOf(initialMode) }
     var serverUrl by remember { mutableStateOf(initialUrl) }
     var deviceName by remember { mutableStateOf(initialDeviceName) }
@@ -1468,6 +1487,11 @@ private fun BandKeyScreen(
                             onDeleteNfc = { record -> nfcDeleteTarget = record }
                         )
                         MainTab.SETTINGS -> SettingsScreen(
+                            theme = theme,
+                            onThemeChange = { value ->
+                                theme = value
+                                onThemeChange(value)
+                            },
                             mode = mode,
                             serverUrl = serverUrl,
                             deviceName = deviceName,
@@ -2638,6 +2662,8 @@ private fun NfcKeyRow(
 
 @Composable
 private fun SettingsScreen(
+    theme: BkTheme,
+    onThemeChange: (BkTheme) -> Unit,
     mode: String,
     serverUrl: String,
     deviceName: String,
@@ -2803,6 +2829,23 @@ private fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(top = 18.dp)
         ) {
+            SectionLabel(text = "APPEARANCE", trailing = "3 THEMES")
+            Spacer(Modifier.height(8.dp))
+            SettingCard(
+                title = "界面风格",
+                subtitle = "随时切换外观，选择会保存在这台手机。",
+                statusText = theme.title,
+                statusTone = Bk.Mint
+            ) {
+                SegmentedControl(
+                    options = BkTheme.values().map { it.title },
+                    selectedIndex = theme.ordinal,
+                    onSelect = { index -> onThemeChange(BkTheme.values()[index]) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+
             SectionLabel(text = "TRANSPORT", trailing = "PREFERRED")
             Spacer(Modifier.height(8.dp))
             SegmentedControl(
@@ -2902,7 +2945,7 @@ private fun SettingsScreen(
                         checked = nfcAutoUnlock,
                         onCheckedChange = onNfcAutoUnlockChange,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Bk.Background,
+                            checkedThumbColor = Bk.AccentInk,
                             checkedTrackColor = Bk.Mint,
                             uncheckedThumbColor = Bk.Muted,
                             uncheckedTrackColor = Bk.Surface2,
@@ -3679,7 +3722,7 @@ private fun PairingOverlay(
                                     onCheckedChange = onFingerprintConfirmedChange,
                                     enabled = pairingId != null && !busy,
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Bk.Background,
+                                        checkedThumbColor = Bk.AccentInk,
                                         checkedTrackColor = Bk.Mint,
                                         uncheckedThumbColor = Bk.Muted,
                                         uncheckedTrackColor = Bk.Surface2,

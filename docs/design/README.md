@@ -8,6 +8,8 @@
 ## 文件
 
 - `design-board.html`：完整设计板，可直接在浏览器中打开。
+- `ui-redesign-preview.html`：三主题交互预览，可切换“晨雾·清晰”“夜航·克制”“蓝图·精密”。
+- `ui-redesign-day.png`、`ui-redesign-night.png`、`ui-redesign-blueprint-final.png`：三套主题设计图。
 - `nfc-unlock.html`：NFC 轻触解锁双端状态设计板，支持 `?view=` 导出单个界面。
 - `shots/hero.png`：Android 主页面、配对、设备列表。
 - `shots/phones.png`：设置、错误恢复、解锁成功。
@@ -86,11 +88,12 @@
 
 ## 已确认的设计决策
 
-1. 保留深色“信任仪表”方向，不另做浅色 / 银灰硬件风。
-2. 主信号色采用薄荷绿 `#63F2CF`，身份色采用紫色 `#8C7BFF`。
-3. Android 采用解锁 / 设备 / 设置三 Tab 信息架构。
-4. Windows 托盘双击打开控制中心，右键菜单作为快捷入口。
-5. 解锁成功页保留时间、通道和结果回执；主页突出当前是否可解锁。
+1. 保留“信任仪表”信息结构，并提供三套可切换外观：晨雾·清晰、夜航·克制、蓝图·精密；夜航作为默认主题。
+2. 晨雾采用浅灰绿 `#E8EFEB` 与深绿 `#18745A`，夜航采用石墨色 `#0C1317` 与薄荷绿 `#62DDBD`，蓝图采用深靛蓝 `#111A2B` 与浅蓝紫 `#A5BDFF`；成功、等待、错误保留清楚的语义色。
+3. Android 在“设置”页切换主题，小组件与快捷反馈页同步跟随；Windows 在托盘右键菜单切换。两端分别保存在本机，不进行跨设备同步。
+4. Android 采用解锁 / 设备 / 设置三 Tab 信息架构。
+5. Windows 托盘双击打开控制中心，右键菜单作为快捷入口。
+6. 解锁成功页保留时间、通道和结果回执；主页突出当前是否可解锁。
 
 ## Android 落地状态（v1.6.0）
 
@@ -148,6 +151,14 @@ Windows 验收截图：
 - `verify/windows-pairing.png`：配对 PIN 弹窗（预览数据）
 - `verify/windows-credential.png`：Windows 解锁凭据弹窗
 - `verify/windows-devices.png`：已授权设备窗口（预览数据）
+- `verify/windows-theme-dawn.png`、`verify/windows-theme-night.png`、`verify/windows-theme-blueprint.png`：控制中心三主题验收
+
+三主题与扩展入口验收截图：
+
+- `verify/theme-current-main.png`：Android 当前主题主页
+- `verify/theme-dawn-settings.png`、`verify/theme-blueprint-settings.png`：Android 晨雾与蓝图主题设置页
+- `verify/widget-dawn-home.png`、`verify/widget-night-home.png`、`verify/widget-blueprint-home.png`：桌面小组件三主题
+- `verify/quick-dawn.png`、`verify/quick-night.png`、`verify/quick-blueprint.png`：快捷反馈页三主题
 
 ## NFC 解锁（v1.7.0）
 
@@ -215,6 +226,7 @@ Windows 验收截图：
 ### Android 小组件
 
 - 新增标准 `AppWidgetProvider`，支持迷你、紧凑、标准、横向四种尺寸布局。
+- 小组件与快捷反馈页读取 Android 设置中的本机主题选择，背景、主按钮、状态色和系统栏同步切换。
 - 根据实际格子尺寸切换内容密度；高度不足时隐藏次要状态和按钮。
 - 提供“一键解锁”“打开应用”“NFC 自动：开/关”三个入口。
 - 一键解锁通过透明 `QuickUnlockActivity` 执行，避免占用桌面广播的短生命周期。

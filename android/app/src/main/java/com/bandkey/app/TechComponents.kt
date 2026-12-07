@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,22 +78,103 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.min
 import kotlinx.coroutines.delay
 
+enum class BkTheme(val preferenceKey: String, val title: String, val lightSystemBars: Boolean) {
+    DAWN("dawn", "晨雾·清晰", true),
+    NIGHT("night", "夜航·克制", false),
+    BLUEPRINT("blueprint", "蓝图·精密", false);
+
+    companion object {
+        fun fromPreference(value: String?): BkTheme =
+            values().firstOrNull { it.preferenceKey == value } ?: NIGHT
+    }
+}
+
+private data class BkPalette(
+    val background: Color,
+    val background2: Color,
+    val surface: Color,
+    val surface2: Color,
+    val field: Color,
+    val text: Color,
+    val muted: Color,
+    val dim: Color,
+    val mint: Color,
+    val mintDeep: Color,
+    val iris: Color,
+    val amber: Color,
+    val coral: Color,
+    val line: Color,
+    val lineStrong: Color,
+    val accentInk: Color,
+    val errorInk: Color
+)
+
 object Bk {
-    val Background = Color(0xFF05070B)
-    val Background2 = Color(0xFF080C12)
-    val Surface = Color(0xFF0D131C)
-    val Surface2 = Color(0xFF111A26)
-    val Field = Color(0xFF080D15)
-    val Text = Color(0xFFEDF6FA)
-    val Muted = Color(0xFF8A9BAE)
-    val Dim = Color(0xFF5A6B7E)
-    val Mint = Color(0xFF63F2CF)
-    val MintDeep = Color(0xFF2ED3B0)
-    val Iris = Color(0xFF8C7BFF)
-    val Amber = Color(0xFFFFB86B)
-    val Coral = Color(0xFFFF6B81)
-    val Line = Color(0x14FFFFFF)
-    val LineStrong = Color(0x21FFFFFF)
+    var theme by mutableStateOf(BkTheme.NIGHT)
+        private set
+
+    fun selectTheme(value: BkTheme) {
+        theme = value
+    }
+
+    private val dawnPalette = BkPalette(
+        background = Color(0xFFE8EFEB), background2 = Color(0xFFF3F7F4),
+        surface = Color(0xFFFBFCFA), surface2 = Color(0xFFEFF4F0),
+        field = Color(0xFFF4F7F4), text = Color(0xFF17241E),
+        muted = Color(0xFF64766D), dim = Color(0xFF84938B),
+        mint = Color(0xFF18745A), mintDeep = Color(0xFF145B48),
+        iris = Color(0xFF6558B7), amber = Color(0xFFA35E27),
+        coral = Color(0xFFB5475B), line = Color(0xFFD8E2DB),
+        lineStrong = Color(0xFFCAD8D0), accentInk = Color.White,
+        errorInk = Color.White
+    )
+    private val nightPalette = BkPalette(
+        background = Color(0xFF0C1317), background2 = Color(0xFF10191D),
+        surface = Color(0xFF121D21), surface2 = Color(0xFF19272B),
+        field = Color(0xFF10191D), text = Color(0xFFEAF3EF),
+        muted = Color(0xFF92A6A1), dim = Color(0xFF6F817C),
+        mint = Color(0xFF62DDBD), mintDeep = Color(0xFF41B99A),
+        iris = Color(0xFF8C7BFF), amber = Color(0xFFF2B978),
+        coral = Color(0xFFFF6B81), line = Color(0xFF2A3B3E),
+        lineStrong = Color(0xFF3A4D50), accentInk = Color(0xFF08241D),
+        errorInk = Color(0xFF0C1317)
+    )
+    private val blueprintPalette = BkPalette(
+        background = Color(0xFF111A2B), background2 = Color(0xFF152138),
+        surface = Color(0xFF19263D), surface2 = Color(0xFF22334F),
+        field = Color(0xFF17243A), text = Color(0xFFF0F3FA),
+        muted = Color(0xFFA0B1CF), dim = Color(0xFF768AAE),
+        mint = Color(0xFFA5BDFF), mintDeep = Color(0xFF829EEC),
+        iris = Color(0xFFB4A6FF), amber = Color(0xFFF1C47E),
+        coral = Color(0xFFFF8EA6), line = Color(0xFF364865),
+        lineStrong = Color(0xFF465A7A), accentInk = Color(0xFF13264C),
+        errorInk = Color(0xFF311523)
+    )
+
+    private val palette: BkPalette
+        get() = when (theme) {
+            BkTheme.DAWN -> dawnPalette
+            BkTheme.NIGHT -> nightPalette
+            BkTheme.BLUEPRINT -> blueprintPalette
+        }
+
+    val Background get() = palette.background
+    val Background2 get() = palette.background2
+    val Surface get() = palette.surface
+    val Surface2 get() = palette.surface2
+    val Field get() = palette.field
+    val Text get() = palette.text
+    val Muted get() = palette.muted
+    val Dim get() = palette.dim
+    val Mint get() = palette.mint
+    val MintDeep get() = palette.mintDeep
+    val Iris get() = palette.iris
+    val Amber get() = palette.amber
+    val Coral get() = palette.coral
+    val Line get() = palette.line
+    val LineStrong get() = palette.lineStrong
+    val AccentInk get() = palette.accentInk
+    val ErrorInk get() = palette.errorInk
 }
 
 enum class MainTab(val label: String) {
@@ -133,22 +215,35 @@ enum class NfcDialState {
 }
 
 @Composable
-fun BandKeyTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
+fun BandKeyTheme(theme: BkTheme, content: @Composable () -> Unit) {
+    val colorScheme = if (theme == BkTheme.DAWN) {
+        lightColorScheme(
             primary = Bk.Mint,
-            onPrimary = Bk.Background,
+            onPrimary = Bk.AccentInk,
             secondary = Bk.Iris,
-            onSecondary = Bk.Text,
+            onSecondary = Color.White,
             background = Bk.Background,
             onBackground = Bk.Text,
             surface = Bk.Surface,
             onSurface = Bk.Text,
             error = Bk.Coral,
-            onError = Bk.Background
-        ),
-        content = content
-    )
+            onError = Bk.ErrorInk
+        )
+    } else {
+        darkColorScheme(
+            primary = Bk.Mint,
+            onPrimary = Bk.AccentInk,
+            secondary = Bk.Iris,
+            onSecondary = if (theme == BkTheme.BLUEPRINT) Bk.AccentInk else Bk.Text,
+            background = Bk.Background,
+            onBackground = Bk.Text,
+            surface = Bk.Surface,
+            onSurface = Bk.Text,
+            error = Bk.Coral,
+            onError = Bk.ErrorInk
+        )
+    }
+    MaterialTheme(colorScheme = colorScheme, content = content)
 }
 
 @Composable
@@ -854,14 +949,14 @@ fun PrimaryAction(
             if (busy) {
                 Canvas(Modifier.size(18.dp)) {
                     drawArc(
-                        color = Bk.Background.copy(alpha = 0.28f),
+                        color = Bk.AccentInk.copy(alpha = 0.28f),
                         startAngle = 0f,
                         sweepAngle = 360f,
                         useCenter = false,
                         style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
                     )
                     drawArc(
-                        color = Bk.Background.copy(alpha = 0.78f),
+                        color = Bk.AccentInk.copy(alpha = 0.78f),
                         startAngle = if (motion) rotation else -90f,
                         sweepAngle = 110f,
                         useCenter = false,
@@ -871,14 +966,14 @@ fun PrimaryAction(
             } else if (glyph != null) {
                 BkIcon(
                     glyph = glyph,
-                    tint = if (enabled) Bk.Background.copy(alpha = 0.86f) else Bk.Dim,
+                    tint = if (enabled) Bk.AccentInk.copy(alpha = 0.86f) else Bk.Dim,
                     modifier = Modifier.size(18.dp)
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = text,
-                    color = if (enabled || busy) Bk.Background else Bk.Dim,
+                    color = if (enabled || busy) Bk.AccentInk else Bk.Dim,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.3.sp,
@@ -888,7 +983,7 @@ fun PrimaryAction(
                     Text(
                         text = secondaryText,
                         color = if (enabled || busy) {
-                            Bk.Background.copy(alpha = 0.56f)
+                            Bk.AccentInk.copy(alpha = 0.56f)
                         } else {
                             Bk.Dim.copy(alpha = 0.72f)
                         },

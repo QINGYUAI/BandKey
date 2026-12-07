@@ -10,6 +10,7 @@ internal static class Program
     private static readonly ServiceApi Api = new();
     private static readonly ToolStripMenuItem ServiceItem = new("服务状态：检查中…");
     private static readonly ToolStripMenuItem PairingItem = new("配对新设备…");
+    private static readonly List<ToolStripMenuItem> ThemeItems = new();
 
     private static NotifyIcon? _tray;
     private static Icon? _trayIcon;
@@ -25,6 +26,7 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        TechAppearance.Load();
         ApplicationConfiguration.Initialize();
 #if DEBUG
         if (TryShowPreview(args))
@@ -45,42 +47,7 @@ internal static class Program
             Visible = true
         };
 
-        var menu = new ContextMenuStrip
-        {
-            Renderer = new TechMenuRenderer(),
-            BackColor = TechPalette.Surface,
-            ForeColor = TechPalette.Text,
-            Font = TechPalette.Body,
-            ShowImageMargin = false,
-            Padding = new Padding(0, 6, 0, 6)
-        };
-        menu.Items.Add("打开控制中心", null, (_, _) => ShowControlCenter());
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(ServiceItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("设置解锁凭据", null, (_, _) => ShowCredentialDialog());
-        menu.Items.Add(PairingItem);
-        menu.Items.Add("已配对设备…", null, (_, _) => ShowDevices());
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("蓝牙状态", null, (_, _) => ShowBleStatus());
-        menu.Items.Add("重新开始蓝牙广播", null, (_, _) => RestartBle());
-        menu.Items.Add("打开日志目录", null, (_, _) => OpenLogDirectory());
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("检查软件更新…", null, (_, _) => ShowUpdateDialog());
-        menu.Items.Add("仓库与使用文档", null, (_, _) => OpenDocumentation());
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("退出", null, (_, _) => ExitApplication());
-
-        PairingItem.Click += (_, _) => ShowPairingPin();
-        foreach (ToolStripItem item in menu.Items)
-        {
-            if (item is ToolStripMenuItem)
-            {
-                item.Padding = new Padding(8, 5, 8, 5);
-            }
-        }
-
-        _tray.ContextMenuStrip = menu;
+        _tray.ContextMenuStrip = BuildContextMenu();
         _tray.DoubleClick += (_, _) => ShowControlCenter();
         _tray.BalloonTipClicked += (_, _) =>
         {
@@ -170,6 +137,129 @@ internal static class Program
         return false;
     }
 #endif
+
+    private static ContextMenuStrip BuildContextMenu()
+    {
+        var menu = new ContextMenuStrip
+        {
+            Renderer = new TechMenuRenderer(),
+            BackColor = TechPalette.Surface,
+            ForeColor = TechPalette.Text,
+            Font = TechPalette.Body,
+            ShowImageMargin = false,
+            Padding = new Padding(0, 6, 0, 6)
+        };
+        menu.Items.Add("打开控制中心", null, (_, _) => ShowControlCenter());
+
+        var appearance = new ToolStripMenuItem("界面风格");
+        ThemeItems.Clear();
+        foreach (var theme in Enum.GetValues<TechTheme>())
+        {
+            var item = new ToolStripMenuItem(TechAppearance.Label(theme))
+            {
+                Checked = theme == TechAppearance.Current,
+                CheckOnClick = false,
+                Tag = theme,
+                ForeColor = TechPalette.Text,
+                Padding = new Padding(8, 5, 8, 5)
+            };
+            item.Click += (_, _) => SelectTheme(theme);
+            ThemeItems.Add(item);
+            appearance.DropDownItems.Add(item);
+        }
+        menu.Items.Add(appearance);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(ServiceItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("设置解锁凭据", null, (_, _) => ShowCredentialDialog());
+        menu.Items.Add(PairingItem);
+        menu.Items.Add("已配对设备…", null, (_, _) => ShowDevices());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("蓝牙状态", null, (_, _) => ShowBleStatus());
+        menu.Items.Add("重新开始蓝牙广播", null, (_, _) => RestartBle());
+        menu.Items.Add("打开日志目录", null, (_, _) => OpenLogDirectory());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("检查软件更新…", null, (_, _) => ShowUpdateDialog());
+        menu.Items.Add("仓库与使用文档", null, (_, _) => OpenDocumentation());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("退出", null, (_, _) => ExitApplication());
+
+        PairingItem.Click += (_, _) => ShowPairingPin();
+        foreach (ToolStripItem item in menu.Items)
+        {
+            if (item is ToolStripMenuItem)
+            {
+                item.Padding = new Padding(8, 5, 8, 5);
+            }
+        }
+        return menu;
+    }
+
+    private static void SelectTheme(TechTheme theme)
+    {
+        if (TechAppearance.Current == theme)
+        {
+            return;
+        }
+
+        TechAppearance.Select(theme);
+        var nextIcon = TechIconFactory.CreateTrayIcon();
+        var previousIcon = _trayIcon;
+        _trayIcon = nextIcon;
+        if (_tray is not null)
+        {
+            _tray.Icon = nextIcon;
+        }
+        previousIcon?.Dispose();
+
+        foreach (var item in ThemeItems)
+        {
+            item.Checked = item.Tag is TechTheme value && value == theme;
+        }
+
+        if (_tray?.ContextMenuStrip is { } menu)
+        {
+            menu.BackColor = TechPalette.Surface;
+            menu.ForeColor = TechPalette.Text;
+            UpdateMenuColors(menu.Items);
+            menu.Invalidate(true);
+        }
+
+        var reopenPopover = _popover is { IsDisposed: false, Visible: true };
+        if (_popover is { IsDisposed: false })
+        {
+            _popover.Close();
+        }
+        if (reopenPopover)
+        {
+            var timer = new System.Windows.Forms.Timer { Interval = 120 };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                timer.Dispose();
+                if (!_exiting)
+                {
+                    ShowControlCenter();
+                }
+            };
+            timer.Start();
+        }
+    }
+
+    private static void UpdateMenuColors(ToolStripItemCollection items)
+    {
+        foreach (ToolStripItem item in items)
+        {
+            if (item != ServiceItem)
+            {
+                item.ForeColor = TechPalette.Text;
+            }
+            if (item is ToolStripMenuItem menuItem && menuItem.DropDownItems.Count > 0)
+            {
+                UpdateMenuColors(menuItem.DropDownItems);
+            }
+        }
+    }
 
     private static void ShowControlCenter()
     {

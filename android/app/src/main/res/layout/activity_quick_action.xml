@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout
+        android:id="@+id/quick_action_overlay" xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#66000000"
     android:padding="24dp">
 
     <LinearLayout
+        android:id="@+id/quick_action_card"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
@@ -21,11 +23,13 @@
             android:orientation="horizontal">
 
             <FrameLayout
+        android:id="@+id/quick_action_icon"
                 android:layout_width="46dp"
                 android:layout_height="46dp"
                 android:background="@drawable/bg_quick_icon">
 
                 <ImageView
+        android:id="@+id/quick_action_icon_image"
                     android:layout_width="24dp"
                     android:layout_height="24dp"
                     android:layout_gravity="center"
@@ -41,6 +45,7 @@
                 android:orientation="vertical">
 
                 <TextView
+        android:id="@+id/quick_action_brand"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
@@ -76,6 +81,7 @@
         </LinearLayout>
 
         <View
+        android:id="@+id/quick_action_top_line"
             android:layout_width="match_parent"
             android:layout_height="2dp"
             android:layout_marginTop="18dp"
