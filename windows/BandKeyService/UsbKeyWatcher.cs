@@ -1,5 +1,3 @@
-using System.Reflection;
-
 namespace BandKeyService;
 
 /// <summary>
@@ -529,18 +527,4 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         keyId.Length <= 8 ? keyId : keyId[..8];
 
     private sealed record ProbeOutcome(string Id, UsbKeyProbeResult Result);
-}
-
-/// <summary>
-/// Task 6 会在 UnlockActivityState 上实现 RecordUsb 实例方法；本任务只新增 watcher，
-/// 先用扩展方法提供同等语义。实例方法出现后 C# 会优先绑定实例方法。
-/// </summary>
-internal static class UnlockActivityStateUsbExtensions
-{
-    private static readonly FieldInfo LastMethodField = typeof(UnlockActivityState).GetField(
-        "_lastUnlockMethod",
-        BindingFlags.Instance | BindingFlags.NonPublic)!;
-
-    public static void RecordUsb(this UnlockActivityState activity, string name)
-        => LastMethodField.SetValue(activity, "usb");
 }

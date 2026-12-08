@@ -34,6 +34,17 @@ public sealed class UnlockActivityState
         }
     }
 
+    /// <summary>
+    /// 记录最近一次自动解锁来自 U 盘钥匙；只更新解锁方式，不改动 NFC 字段。
+    /// </summary>
+    public void RecordUsb(string name)
+    {
+        lock (_gate)
+        {
+            _lastUnlockMethod = "usb";
+        }
+    }
+
     public UnlockActivitySnapshot Snapshot()
     {
         lock (_gate)
