@@ -1,7 +1,16 @@
 # 版本记录
 
-当前最新版本为 `1.10.0`。下载地址：
+当前最新版本为 `1.10.1`。下载地址：
 [GitHub Releases](https://github.com/QINGYUAI/BandKey/releases/latest)。
+
+## 1.10.1
+
+恢复 1.9.1 的扁平化三主题界面，并保留 1.10.0 的 U 盘钥匙功能。
+
+- 合并 `ui-redesign-flat`：Android 与 Windows 托盘恢复晨雾、夜航、蓝图三主题切换。
+- Windows 控制中心快捷管理扩展为三行，保留 U 盘钥匙、配对、凭据、NFC 与蓝牙入口。
+- 修复 1.10.0 版本线遗漏 1.9.1 界面改版的问题。
+- 版本升级至 `1.10.1 / versionCode 19`。
 
 ## 1.10.0
 

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 BandKey 用 Android 手机或 NFC 卡解锁 Windows。Git 仓库根目录是 `bandkey/`；上级目录的
 `BandKey-*.apk`、`BandKey-*.exe` 和 `pc-key/` 只是历史产物，不是源码。当前版本
-`1.9.0`，协议版本 v3。文档、提交信息和回复使用简体中文。
+`1.10.1`，协议版本 v3。文档、提交信息和回复使用简体中文。
 
 ## 常用命令
 
