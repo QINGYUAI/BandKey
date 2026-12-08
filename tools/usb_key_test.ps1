@@ -261,7 +261,7 @@ $tokenPath = Join-Path $tokenDir 'usb-key.json'
 $port = Get-FreeTcpPort
 do { $lanTcpPort = Get-FreeTcpPort } while ($lanTcpPort -eq $port)
 $lanUdpPort = Get-FreeUdpPort
-$expectedDrive = $usbRoot.TrimEnd('\')
+$expectedDrive = [System.IO.Path]::GetFullPath($usbRoot).TrimEnd('\')
 
 New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 New-Item -ItemType Directory -Force -Path $tokenDir | Out-Null
@@ -295,7 +295,7 @@ try {
     if ($check.event -ne 'USB_KEY_CHECK' -or $check.ok -ne $true -or
         $check.bound -ne $false -or $check.hasTokenFile -ne $true -or
         $check.volumeLabel -ne 'BANDKEY-TEST' -or $check.driveLetter -ne $expectedDrive) {
-        throw "CHECK_USB_KEY before register failed: $($check | ConvertTo-Json -Compress)"
+        throw "CHECK_USB_KEY before register failed (expected drive '$expectedDrive'): $($check | ConvertTo-Json -Compress)"
     }
 
     $register = Invoke-TrayPipe $trayPipe @{ cmd = 'REGISTER_USB_KEY'; driveRoot = $usbRoot; name = 'Test USB Key' }
