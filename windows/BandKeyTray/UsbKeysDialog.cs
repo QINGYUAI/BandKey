@@ -20,8 +20,10 @@ internal sealed class UsbKeysDialog : TechForm
     private readonly TechField _nameField = new();
     private readonly TechButton _confirm;
     private readonly TechButton _cancel;
+    private readonly TechButton _close;
     private readonly List<UsbDriveInfo> _drives = new();
     private bool _busy;
+    private bool _closed;
 
     public UsbKeysDialog(ServiceApi api, IReadOnlyList<UsbKeyInfo> keys)
         : base("U 盘钥匙", new Size(760, 620))
@@ -145,7 +147,7 @@ internal sealed class UsbKeysDialog : TechForm
             BackColor = TechPalette.Background,
             Margin = new Padding(0)
         };
-        var close = new TechButton
+        _close = new TechButton
         {
             Text = "关闭",
             Width = 88,
@@ -172,7 +174,7 @@ internal sealed class UsbKeysDialog : TechForm
             Primary = true,
             Margin = new Padding(8, 0, 0, 0)
         };
-        buttons.Controls.Add(close);
+        buttons.Controls.Add(_close);
         buttons.Controls.Add(_delete);
         buttons.Controls.Add(_refresh);
         buttons.Controls.Add(_bind);
@@ -201,7 +203,7 @@ internal sealed class UsbKeysDialog : TechForm
 
         Body.Controls.Add(layout);
         Body.Controls.Add(footer);
-        CancelButton = close;
+        CancelButton = _close;
 
         _bind.Click += (_, _) => BeginBinding();
         _refresh.Click += async (_, _) =>
@@ -242,6 +244,25 @@ internal sealed class UsbKeysDialog : TechForm
         Fill(keys);
     }
 
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        // Esc、标题栏 X 和 Alt+F4 都走这里；等待服务响应时不允许关闭，
+        // 避免窗口释放后 async 续体继续访问已释放控件。
+        if (_busy)
+        {
+            e.Cancel = true;
+        }
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _closed = true;
+        base.OnFormClosed(e);
+    }
+
+    private bool IsClosed => _closed || IsDisposed || Disposing;
+
     private void Fill(IReadOnlyList<UsbKeyInfo> keys)
     {
         _list.SetKeys(keys);
@@ -259,22 +280,39 @@ internal sealed class UsbKeysDialog : TechForm
 
     private void UpdateActions()
     {
+        if (IsClosed)
+        {
+            return;
+        }
+
         _delete.Enabled = !_busy && _list.SelectedKey is not null;
     }
 
     private void SetBusy(bool busy)
     {
         _busy = busy;
+        if (IsClosed)
+        {
+            return;
+        }
+
+        var binding = _bindRowStyle.Height > 0;
         _bind.Enabled = !busy;
         _refresh.Enabled = !busy;
         _confirm.Enabled = !busy;
         _cancel.Enabled = !busy;
+        if (binding)
+        {
+            _driveBox.Enabled = !busy;
+            _nameField.Enabled = !busy;
+        }
+
         UpdateActions();
     }
 
     private void BeginBinding()
     {
-        if (_busy)
+        if (_busy || IsClosed)
         {
             return;
         }
@@ -284,11 +322,7 @@ internal sealed class UsbKeysDialog : TechForm
             var drives = UsbKeyWriter.GetRemovableDrives();
             if (drives.Count == 0)
             {
-                TechMessageBox.Show(
-                    this,
-                    "没有可用的可移动磁盘",
-                    "绑定 U 盘",
-                    TechMessageKind.Warning);
+                ShowWarning("没有可用的可移动磁盘", "绑定 U 盘");
                 return;
             }
 
@@ -310,11 +344,7 @@ internal sealed class UsbKeysDialog : TechForm
         }
         catch (Exception ex)
         {
-            TechMessageBox.Show(
-                this,
-                "无法枚举可移动磁盘：" + ex.Message,
-                "绑定 U 盘",
-                TechMessageKind.Danger);
+            ShowError("无法枚举可移动磁盘：" + ex.Message);
         }
     }
 
@@ -332,19 +362,29 @@ internal sealed class UsbKeysDialog : TechForm
     {
         _bindHost.Visible = true;
         _bindRowStyle.Height = BindRowHeight;
+        _driveBox.Enabled = !_busy;
+        _nameField.Enabled = !_busy;
+        // Esc 优先收起绑定行，而不是关闭窗口。
+        CancelButton = _cancel;
     }
 
     private void HideBinding()
     {
+        if (IsClosed)
+        {
+            return;
+        }
+
         _bindRowStyle.Height = 0;
         _bindHost.Visible = false;
+        CancelButton = _close;
         _driveBox.Items.Clear();
         _drives.Clear();
     }
 
     private async Task ConfirmBindingAsync()
     {
-        if (_busy)
+        if (_busy || IsClosed)
         {
             return;
         }
@@ -352,7 +392,7 @@ internal sealed class UsbKeysDialog : TechForm
         var index = _driveBox.SelectedIndex;
         if (index < 0 || index >= _drives.Count)
         {
-            TechMessageBox.Show(this, "请选择要绑定的 U 盘。", "绑定 U 盘", TechMessageKind.Warning);
+            ShowWarning("请选择要绑定的 U 盘。", "绑定 U 盘");
             return;
         }
 
@@ -378,6 +418,11 @@ internal sealed class UsbKeysDialog : TechForm
                 return;
             }
 
+            if (IsClosed)
+            {
+                return;
+            }
+
             if (!check.Ok)
             {
                 ShowError(DescribeError(check.Error, "无法读取 U 盘"));
@@ -386,22 +431,21 @@ internal sealed class UsbKeysDialog : TechForm
 
             if (check.Bound)
             {
-                ShowError("此 U 盘已绑定，请先删除旧钥匙");
+                ShowWarning("此 U 盘已绑定，请先删除旧钥匙", "绑定 U 盘");
                 return;
             }
 
-            if (check.HasTokenFile)
-            {
-                var confirm = TechMessageBox.Show(
-                    this,
+            if (check.HasTokenFile
+                && !ShowConfirm(
                     "盘上已有密钥文件 usb-key.json。\n继续会替换其中的密钥，旧文件将被覆盖。",
-                    "替换 U 盘密钥",
-                    TechMessageKind.Warning,
-                    confirm: true);
-                if (confirm != DialogResult.Yes)
-                {
-                    return;
-                }
+                    "替换 U 盘密钥"))
+            {
+                return;
+            }
+
+            if (IsClosed)
+            {
+                return;
             }
 
             try
@@ -425,6 +469,11 @@ internal sealed class UsbKeysDialog : TechForm
                 return;
             }
 
+            if (IsClosed)
+            {
+                return;
+            }
+
             if (!registration.Success)
             {
                 ShowError(
@@ -440,16 +489,18 @@ internal sealed class UsbKeysDialog : TechForm
             SetBusy(false);
         }
 
-        if (success)
+        if (!success || IsClosed)
         {
-            HideBinding();
-            await RefreshAsync();
+            return;
         }
+
+        HideBinding();
+        await RefreshAsync();
     }
 
     private async Task RefreshAsync()
     {
-        if (_busy)
+        if (_busy || IsClosed)
         {
             return;
         }
@@ -457,7 +508,13 @@ internal sealed class UsbKeysDialog : TechForm
         SetBusy(true);
         try
         {
-            Fill(await _api.GetUsbKeysAsync());
+            var keys = await _api.GetUsbKeysAsync();
+            if (IsClosed)
+            {
+                return;
+            }
+
+            Fill(keys);
         }
         catch (Exception ex)
         {
@@ -471,18 +528,19 @@ internal sealed class UsbKeysDialog : TechForm
 
     private async Task DeleteSelectedAsync()
     {
-        if (_busy || _list.SelectedKey is not { } key)
+        if (_busy || IsClosed || _list.SelectedKey is not { } key)
         {
             return;
         }
 
-        var confirm = TechMessageBox.Show(
-            this,
-            "删除后这把 U 盘将无法解锁本机；盘上的 usb-key.json 仍会保留。",
-            "删除 U 盘钥匙",
-            TechMessageKind.Warning,
-            confirm: true);
-        if (confirm != DialogResult.Yes)
+        if (!ShowConfirm(
+                "删除后这把 U 盘将无法解锁本机；盘上的 usb-key.json 仍会保留。",
+                "删除 U 盘钥匙"))
+        {
+            return;
+        }
+
+        if (IsClosed)
         {
             return;
         }
@@ -494,7 +552,7 @@ internal sealed class UsbKeysDialog : TechForm
         }
         catch (Exception ex)
         {
-            ShowError("删除失败：" + ex.Message);
+            ShowError("删除失败：" + DescribeDeleteError(ex.Message));
             return;
         }
         finally
@@ -502,12 +560,46 @@ internal sealed class UsbKeysDialog : TechForm
             SetBusy(false);
         }
 
-        await RefreshAsync();
+        if (!IsClosed)
+        {
+            await RefreshAsync();
+        }
     }
 
     private void ShowError(string message)
     {
+        if (IsClosed)
+        {
+            return;
+        }
+
         TechMessageBox.Show(this, message, "U 盘钥匙", TechMessageKind.Danger);
+    }
+
+    private void ShowWarning(string message, string title)
+    {
+        if (IsClosed)
+        {
+            return;
+        }
+
+        TechMessageBox.Show(this, message, title, TechMessageKind.Warning);
+    }
+
+    private bool ShowConfirm(string message, string title)
+    {
+        if (IsClosed)
+        {
+            return false;
+        }
+
+        return TechMessageBox.Show(
+                   this,
+                   message,
+                   title,
+                   TechMessageKind.Warning,
+                   confirm: true)
+               == DialogResult.Yes;
     }
 
     private static string DescribeError(string? code, string fallback)
@@ -515,11 +607,22 @@ internal sealed class UsbKeysDialog : TechForm
         return code switch
         {
             "not_removable" => "目标不是可移动磁盘",
+            "token_missing" => "盘上的 usb-key.json 不存在，请重新绑定",
             "token_invalid" => "U 盘令牌无效，请重新插入后重试",
             "limit_reached" => "已达绑定上限，请先删除旧钥匙",
             "read_error" => "读取 U 盘失败，请重新插入后重试",
             "write_failed" => "写入失败，请检查 U 盘是否只读或被 BitLocker 锁定",
             _ => string.IsNullOrWhiteSpace(code) ? fallback : code
+        };
+    }
+
+    private static string DescribeDeleteError(string? error)
+    {
+        return error switch
+        {
+            "not_found" => "钥匙不存在，可能已被删除",
+            "write_failed" => "保存钥匙列表失败，请检查 C:\\ProgramData\\BandKey 权限",
+            _ => string.IsNullOrWhiteSpace(error) ? "未知错误" : error
         };
     }
 
