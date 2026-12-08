@@ -49,7 +49,10 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
     private readonly Dictionary<string, UsbVolume> _volumesById = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Task<UsbKeyProbeResult>> _probes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _probeStarted = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _probeTimedOut = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _missingRounds = new(StringComparer.OrdinalIgnoreCase);
 
+    private Task<IReadOnlyList<UsbVolume>>? _enumerateTask;
     private Task? _loopTask;
     private long _round;
     private bool _started;
@@ -82,6 +85,8 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
     /// <summary>仅开发用的合成卷源支持“拔出再插入”测试命令。</summary>
     public bool SupportsReplugTest => _volumes is TestUsbVolumeSource;
 
+    private const int MissingRoundsBeforeRemoval = 2;
+
     /// <summary>
     /// 服务启动时把当前已在位的卷同时标记为已处理，开机或重启不会触发解锁。
     /// 用户需要在锁屏界面重新插拔一次。
@@ -99,20 +104,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
             return;
         }
 
-        lock (_gate)
-        {
-            foreach (var volume in volumes)
-            {
-                if (volume is null || string.IsNullOrEmpty(volume.VolumeGuid))
-                {
-                    continue;
-                }
-
-                _present.Add(volume.VolumeGuid);
-                _consumed.Add(volume.VolumeGuid);
-                _volumesById[volume.VolumeGuid] = volume;
-            }
-        }
+        ApplySeed(volumes);
     }
 
     public void Start()
@@ -127,7 +119,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
             _started = true;
         }
 
-        Seed();
+        // Seed 的设备枚举可能被故障设备卡住；必须立即返回，不能阻塞 pipes.Start。
         _loopTask = Task.Run(() => RunLoopAsync(_cts.Token));
     }
 
@@ -140,19 +132,13 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         await _tickGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            IReadOnlyList<UsbVolume> volumes;
-            try
+            var volumes = await TryEnumerateAsync(ct).ConfigureAwait(false);
+            var now = _time.GetUtcNow();
+            if (volumes is not null)
             {
-                volumes = _volumes.Enumerate();
-            }
-            catch (Exception ex)
-            {
-                ServiceLog.Write($"[usb] volume enumerate failed: {ex.Message}");
-                return;
+                UpdatePresent(volumes, now);
             }
 
-            var now = _time.GetUtcNow();
-            UpdatePresent(volumes, now);
             Precheck(now);
             HandleProbeResults(CollectProbeResults(now), now);
         }
@@ -177,6 +163,8 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
             _volumesById.Clear();
             _probes.Clear();
             _probeStarted.Clear();
+            _probeTimedOut.Clear();
+            _missingRounds.Clear();
         }
 
         await TickAsync().ConfigureAwait(false);
@@ -230,6 +218,16 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         using var timer = new PeriodicTimer(_options.PollInterval, _time);
         try
         {
+            // 先完成 Seed 再开始第一次 tick。Seed 失败时重试，挂起时保持等待：
+            // 宁可暂不检测，也不能把启动时已在位的卷当成新插入触发。
+            while (!await TrySeedAsync(token).ConfigureAwait(false))
+            {
+                if (!await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                {
+                    return;
+                }
+            }
+
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
             {
                 try
@@ -256,6 +254,81 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         }
     }
 
+    private async Task<bool> TrySeedAsync(CancellationToken token)
+    {
+        var task = Task.Run(() => _volumes.Enumerate(), token);
+        try
+        {
+            var volumes = await task.WaitAsync(token).ConfigureAwait(false);
+            ApplySeed(volumes);
+            return true;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Write($"[usb] seed enumerate failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    private void ApplySeed(IReadOnlyList<UsbVolume> volumes)
+    {
+        lock (_gate)
+        {
+            foreach (var volume in volumes)
+            {
+                if (volume is null || string.IsNullOrEmpty(volume.VolumeGuid))
+                {
+                    continue;
+                }
+
+                _present.Add(volume.VolumeGuid);
+                _consumed.Add(volume.VolumeGuid);
+                _volumesById[volume.VolumeGuid] = volume;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 枚举在后台任务中执行，最多等待一个 ProbeTimeout。未完成时本轮跳过新卷检测，
+    /// 但复用同一个任务，绝不累积或并行启动第二个枚举。
+    /// </summary>
+    private async Task<IReadOnlyList<UsbVolume>?> TryEnumerateAsync(CancellationToken ct)
+    {
+        var task = _enumerateTask;
+        if (task is null)
+        {
+            task = Task.Run(() => _volumes.Enumerate(), ct);
+            _enumerateTask = task;
+        }
+
+        try
+        {
+            var volumes = await task.WaitAsync(_options.ProbeTimeout, ct).ConfigureAwait(false);
+            _enumerateTask = null;
+            return volumes;
+        }
+        catch (TimeoutException)
+        {
+            ServiceLog.Write("[usb] volume enumerate timeout");
+            return null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            _enumerateTask = null;
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _enumerateTask = null;
+            ServiceLog.Write($"[usb] volume enumerate failed: {ex.Message}");
+            return null;
+        }
+    }
+
     private void UpdatePresent(IReadOnlyList<UsbVolume> volumes, DateTimeOffset now)
     {
         var removed = new List<string>();
@@ -274,6 +347,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
 
                 seen.Add(volume.VolumeGuid);
                 _volumesById[volume.VolumeGuid] = volume;
+                _missingRounds.Remove(volume.VolumeGuid);
                 if (_present.Add(volume.VolumeGuid))
                 {
                     _firstSeen[volume.VolumeGuid] = now;
@@ -281,9 +355,17 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
                 }
             }
 
+            // IsReady 抖动或挂载点查询失败会造成单轮缺失；连续两轮缺失才视为真正拔出。
             foreach (var id in _present)
             {
-                if (!seen.Contains(id))
+                if (seen.Contains(id))
+                {
+                    continue;
+                }
+
+                var missing = _missingRounds.TryGetValue(id, out var count) ? count + 1 : 1;
+                _missingRounds[id] = missing;
+                if (missing >= MissingRoundsBeforeRemoval)
                 {
                     removed.Add(id);
                 }
@@ -381,30 +463,46 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         {
             foreach (var pair in _probes.ToArray())
             {
+                var id = pair.Key;
                 var task = pair.Value;
-                var started = _probeStarted.TryGetValue(pair.Key, out var at) ? at : now;
+                var started = _probeStarted.TryGetValue(id, out var at) ? at : now;
+                var firstSeen = _firstSeen.TryGetValue(id, out var seen) ? seen : started;
+                if (now - firstSeen >= _options.RetryWindow)
+                {
+                    // 重试窗口到期：消费本次插入并放弃任务引用，不再等待挂起的设备 IO。
+                    _probes.Remove(id);
+                    _probeStarted.Remove(id);
+                    _probeTimedOut.Remove(id);
+                    results.Add(new ProbeOutcome(id, UsbKeyProbeResult.Transient("read_timeout")));
+                    continue;
+                }
+
                 if (task.IsCompleted)
                 {
-                    _probes.Remove(pair.Key);
-                    _probeStarted.Remove(pair.Key);
-                    results.Add(new ProbeOutcome(
-                        pair.Key,
-                        task.Status == TaskStatus.RanToCompletion
-                            ? task.Result
-                            : UsbKeyProbeResult.Transient("probe_error")));
+                    _probes.Remove(id);
+                    _probeStarted.Remove(id);
+                    _probeTimedOut.Remove(id);
+                    results.Add(new ProbeOutcome(id, ProbeResultOf(task)));
+                    continue;
                 }
-                else if (now - started >= _options.ProbeTimeout)
+
+                if (!_probeTimedOut.Contains(id) &&
+                    now - started >= _options.ProbeTimeout)
                 {
-                    // 超时的任务无法强制终止，直接移除引用作为后台任务放弃。
-                    _probes.Remove(pair.Key);
-                    _probeStarted.Remove(pair.Key);
-                    results.Add(new ProbeOutcome(pair.Key, UsbKeyProbeResult.Transient("read_timeout")));
+                    // 只记录一次超时；任务继续在后台运行，窗口内完成仍按真实结果处理。
+                    _probeTimedOut.Add(id);
+                    results.Add(new ProbeOutcome(id, UsbKeyProbeResult.Transient("read_timeout")));
                 }
             }
         }
 
         return results;
     }
+
+    private static UsbKeyProbeResult ProbeResultOf(Task<UsbKeyProbeResult> task)
+        => task.Status == TaskStatus.RanToCompletion
+            ? task.Result
+            : UsbKeyProbeResult.Transient("probe_error");
 
     private void HandleProbeResults(IReadOnlyList<ProbeOutcome> results, DateTimeOffset now)
     {
@@ -434,6 +532,27 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
 
                     if (!handled)
                     {
+                        // 探测使用启动时的钥匙快照；投递前复查授权与凭据，避免已删除的
+                        // 钥匙或刚被拒绝的凭据仍触发一次自动解锁。
+                        var current = _keys.FindByKeyId(key.KeyId);
+                        if (current is null ||
+                            !string.Equals(
+                                current.VolumeGuid,
+                                key.VolumeGuid,
+                                StringComparison.OrdinalIgnoreCase))
+                        {
+                            Consume(outcome.Id);
+                            logs.Add($"[usb] ignored volume={outcome.Id} reason=unknown_key");
+                            break;
+                        }
+
+                        if (!_credentialsUsable() || _autoUnlock.CredentialRejected)
+                        {
+                            Consume(outcome.Id);
+                            logs.Add($"[usb] ignored volume={outcome.Id} reason=credential_unavailable");
+                            break;
+                        }
+
                         handled = true;
                         if (!_scenario.IsUnlockScenarioActive)
                         {
@@ -453,16 +572,26 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
                         if (requestId > 0)
                         {
                             _outcomes.MarkAccepted(requestId);
-                            _activity.RecordUsb(key.Name);
-                            _keys.Touch(key.KeyId, now);
+                            _activity.RecordUsb(current.Name);
+
+                            // 记录最近使用时间失败不能中断消费，否则同一插入会再次触发。
+                            try
+                            {
+                                _keys.Touch(current.KeyId, now);
+                            }
+                            catch (Exception ex)
+                            {
+                                logs.Add(
+                                    $"[usb] touch failed key={ShortKeyId(current.KeyId)}: {ex.Message}");
+                            }
 
                             // 同一轮首次出现的其他卷一并消费，慢探测晚到也不能再叠加请求。
                             ConsumeRound(outcome.Id);
-                            logs.Add($"[usb] triggered key={ShortKeyId(key.KeyId)} volume={outcome.Id} request={requestId}");
+                            logs.Add($"[usb] triggered key={ShortKeyId(current.KeyId)} volume={outcome.Id} request={requestId}");
                         }
                         else
                         {
-                            logs.Add($"[usb] trigger skipped key={ShortKeyId(key.KeyId)} volume={outcome.Id} reason=not_ready");
+                            logs.Add($"[usb] trigger skipped key={ShortKeyId(current.KeyId)} volume={outcome.Id} reason=not_ready");
                         }
                     }
                     else
@@ -543,6 +672,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
                 _firstSeen.Remove(pair.Key);
                 _probes.Remove(pair.Key);
                 _probeStarted.Remove(pair.Key);
+                _probeTimedOut.Remove(pair.Key);
             }
         }
     }
@@ -552,6 +682,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         _consumed.Add(id);
         _probes.Remove(id);
         _probeStarted.Remove(id);
+        _probeTimedOut.Remove(id);
     }
 
     private void RemoveLocked(string id)
@@ -563,6 +694,8 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         _volumesById.Remove(id);
         _probes.Remove(id);
         _probeStarted.Remove(id);
+        _probeTimedOut.Remove(id);
+        _missingRounds.Remove(id);
     }
 
     private static string ShortKeyId(string keyId) =>
