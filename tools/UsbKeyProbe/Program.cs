@@ -10,6 +10,7 @@ var root = Path.Combine(Path.GetTempPath(), "bandkey-usbkey-probe-" + Guid.NewGu
 Directory.CreateDirectory(root);
 var fileCounter = 0;
 var storeCounter = 0;
+var volumeCounter = 0;
 var failures = 0;
 
 Run("token-valid", () => {
@@ -217,6 +218,192 @@ Run("store-touch", () => {
     Assert(reloaded.FindByKeyId(record.KeyId)!.LastUsedAt == at, "touch not persisted");
 });
 
+Run("enroll-register", () => {
+    var volumeRoot = NewVolumeRoot();
+    var source = new FakeVolumeSource(volumeRoot, VolumeGuid(1), 0x12345678, "BANDKEY-TEST", "TESTDISK0001");
+    var storePath = NewStorePath();
+    var store = new UsbKeyStore(storePath);
+    var enrollment = new UsbKeyEnrollment(source, store);
+    WriteTokenAt(volumeRoot, ValidJson());
+
+    var result = enrollment.Register(volumeRoot, "  测试 U 盘  ");
+    Assert(result.Error is null, result.Error ?? "error");
+    Assert(result.Key is not null, "key missing");
+    var key = result.Key!;
+    Assert(key.KeyId == testKeyId, "keyId");
+    Assert(key.Name == "测试 U 盘", "name");
+    Assert(key.VolumeLabel == "BANDKEY-TEST", "volume label");
+    Assert(key.SecretSha256 == expectedHash, "secret hash");
+    Assert(key.VolumeGuid == source.VolumeGuid, "volume guid");
+    Assert(key.VolumeSerial == "12345678", "volume serial");
+    Assert(key.DiskSerial == "TESTDISK0001", "disk serial");
+    Assert(key.DiskSerialBound, "disk serial bound");
+    Assert(key.CreatedAt != default, "created at");
+    Assert(key.LastUsedAt is null, "last used");
+    Assert(store.Count == 1, "store count");
+
+    var reloaded = new UsbKeyStore(storePath);
+    reloaded.Load();
+    Assert(reloaded.Count == 1, "reload count");
+    Assert(reloaded.FindByKeyId(testKeyId) is not null, "reload key");
+});
+
+Run("enroll-check", () => {
+    var volumeRoot = NewVolumeRoot();
+    var source = new FakeVolumeSource(volumeRoot, VolumeGuid(2), 0x12345678, "BANDKEY-TEST", "TESTDISK0001");
+    var store = new UsbKeyStore(NewStorePath());
+    var enrollment = new UsbKeyEnrollment(source, store);
+    WriteTokenAt(volumeRoot, ValidJson());
+
+    var unbound = enrollment.Check(volumeRoot);
+    Assert(unbound.Ok, unbound.Error ?? "not ok");
+    Assert(!unbound.Bound, "bound before register");
+    Assert(unbound.HasTokenFile, "token file");
+    Assert(unbound.KeyId is null, "key id");
+    Assert(unbound.Name is null, "name");
+    Assert(unbound.DriveLetter == volumeRoot, "drive letter");
+    Assert(unbound.VolumeLabel == "BANDKEY-TEST", "volume label");
+    Assert(unbound.Error is null, "error");
+
+    Assert(enrollment.Register(volumeRoot, "已绑定").Error is null, "register");
+    var bound = enrollment.Check(volumeRoot);
+    Assert(bound.Ok, "bound ok");
+    Assert(bound.Bound, "bound flag");
+    Assert(bound.KeyId == testKeyId, "bound key id");
+    Assert(bound.Name == "已绑定", "bound name");
+
+    var emptyVolume = NewVolumeRoot();
+    var emptySource = new FakeVolumeSource(emptyVolume, VolumeGuid(3), 0x12345678, "EMPTY", "TESTDISK0001");
+    var noToken = new UsbKeyEnrollment(emptySource, store).Check(emptyVolume);
+    Assert(noToken.Ok && !noToken.HasTokenFile, "missing token file");
+
+    var missing = enrollment.Check(Path.Combine(root, "not-a-volume-" + Guid.NewGuid().ToString("N")));
+    Assert(!missing.Ok && missing.Error == "not_removable", missing.Error ?? "missing error");
+    Assert(!missing.HasTokenFile, "missing has token");
+});
+
+Run("check-drive-letter", () => {
+    var source = new FakeVolumeSource(@"E:\", VolumeGuid(31), 0x12345678, "USB", "TESTDISK0001");
+    var enrollment = new UsbKeyEnrollment(source, new UsbKeyStore(NewStorePath()));
+
+    var check = enrollment.Check(@"E:\");
+    Assert(check.Ok, check.Error ?? "not ok");
+    Assert(check.DriveLetter == "E:", check.DriveLetter ?? "null");
+});
+
+Run("enroll-default-name", () => {
+    var setup = NewEnrollment(4, volumeLabel: "VOL-LABEL");
+    var byLabel = setup.Enrollment.Register(setup.VolumeRoot, "   ");
+    Assert(byLabel.Error is null, byLabel.Error ?? "error");
+    Assert(byLabel.Key!.Name == "VOL-LABEL", byLabel.Key.Name);
+
+    setup.Source.VolumeLabel = "";
+    var byDefault = setup.Enrollment.Register(setup.VolumeRoot, "");
+    Assert(byDefault.Key!.Name == "U 盘钥匙", byDefault.Key.Name);
+
+    var longName = new string('长', 80);
+    var truncated = setup.Enrollment.Register(setup.VolumeRoot, longName);
+    Assert(truncated.Key!.Name == new string('长', 64), "truncate");
+});
+
+Run("probe-match", () => {
+    var setup = NewEnrollment(5);
+    Assert(setup.Enrollment.Register(setup.VolumeRoot, "匹配").Error is null, "register");
+
+    UsbKeyProbeResult result = ((IUsbKeyProbe)setup.Enrollment).Probe(setup.Source.Volume);
+    Assert(result.Status == UsbProbeStatus.Matched, "status " + result.Status);
+    Assert(result.Key is not null, "key");
+    Assert(result.Key!.KeyId == testKeyId, "key id");
+});
+
+Run("probe-secret-mismatch", () => {
+    var setup = NewEnrollment(6);
+    Assert(setup.Enrollment.Register(setup.VolumeRoot, "x").Error is null, "register");
+    WriteTokenAt(setup.VolumeRoot, ValidJson(secret: Enumerable.Repeat((byte)0x02, 32).ToArray()));
+
+    var result = setup.Enrollment.Probe(setup.Source.Volume);
+    Assert(result.Status == UsbProbeStatus.Ignored && result.Reason == "secret_mismatch", result.Status + "/" + result.Reason);
+    Assert(result.Key is null, "key");
+});
+
+Run("probe-volume-mismatch", () => {
+    var setup = NewEnrollment(7);
+    Assert(setup.Enrollment.Register(setup.VolumeRoot, "x").Error is null, "register");
+
+    var other = new FakeVolumeSource(setup.VolumeRoot, VolumeGuid(70), 0x12345678, "BANDKEY-TEST", "TESTDISK0001");
+    var result = new UsbKeyEnrollment(other, setup.Store).Probe(other.Volume);
+    Assert(result.Status == UsbProbeStatus.Ignored && result.Reason == "volume_mismatch", result.Status + "/" + result.Reason);
+});
+
+Run("probe-disk-mismatch", () => {
+    var setup = NewEnrollment(8);
+    Assert(setup.Enrollment.Register(setup.VolumeRoot, "x").Error is null, "register");
+    setup.Source.DiskSerial = "OTHERDISK99";
+
+    var result = setup.Enrollment.Probe(setup.Source.Volume);
+    Assert(result.Status == UsbProbeStatus.Ignored && result.Reason == "disk_mismatch", result.Status + "/" + result.Reason);
+});
+
+Run("probe-unbound-disk", () => {
+    var setup = NewEnrollment(9, diskSerial: "00000000");
+    var registered = setup.Enrollment.Register(setup.VolumeRoot, "仅卷标识");
+    Assert(registered.Error is null, registered.Error ?? "error");
+    Assert(!registered.Key!.DiskSerialBound, "bound flag");
+    Assert(registered.Key.DiskSerial is null, "disk serial");
+
+    setup.Source.DiskSerial = "ANOTHERDISK";
+    var result = setup.Enrollment.Probe(setup.Source.Volume);
+    Assert(result.Status == UsbProbeStatus.Matched, "status " + result.Status);
+});
+
+Run("probe-transient", () => {
+    var setup = NewEnrollment(10);
+    Assert(setup.Enrollment.Register(setup.VolumeRoot, "x").Error is null, "register");
+    setup.Source.ThrowOnDescribe = true;
+
+    var result = setup.Enrollment.Probe(setup.Source.Volume);
+    Assert(result.Status == UsbProbeStatus.Transient && result.Reason == "read_error", result.Status + "/" + result.Reason);
+    Assert(result.Key is null, "key");
+});
+
+Run("register-token-errors", () => {
+    var volumeRoot = NewVolumeRoot();
+    var source = new FakeVolumeSource(volumeRoot, VolumeGuid(11), 0x12345678, "BANDKEY-TEST", "TESTDISK0001");
+    var enrollment = new UsbKeyEnrollment(source, new UsbKeyStore(NewStorePath()));
+
+    var missing = enrollment.Register(volumeRoot, "x");
+    Assert(missing.Key is null && missing.Error == "token_missing", missing.Error ?? "missing");
+
+    WriteRawAt(volumeRoot, new byte[5000]);
+    var invalid = enrollment.Register(volumeRoot, "x");
+    Assert(invalid.Key is null && invalid.Error == "token_invalid", invalid.Error ?? "invalid");
+});
+
+Run("register-transient", () => {
+    var setup = NewEnrollment(12);
+    setup.Source.ThrowOnDescribe = true;
+
+    var result = setup.Enrollment.Register(setup.VolumeRoot, "x");
+    Assert(result.Key is null && result.Error == "read_error", result.Error ?? "no error");
+});
+
+Run("register-limit", () => {
+    var store = new UsbKeyStore(NewStorePath());
+    for (var i = 1; i <= 16; i++)
+    {
+        store.AddOrReplace(MakeRecord(HexId(i), VolumeGuid(i)), out _);
+    }
+
+    var volumeRoot = NewVolumeRoot();
+    var source = new FakeVolumeSource(volumeRoot, VolumeGuid(17), 0x12345678, "BANDKEY-TEST", "TESTDISK0001");
+    var enrollment = new UsbKeyEnrollment(source, store);
+    WriteTokenAt(volumeRoot, ValidJson());
+
+    var result = enrollment.Register(volumeRoot, "溢出");
+    Assert(result.Key is null && result.Error == "limit_reached", result.Error ?? "no error");
+    Assert(store.Count == 16, "count");
+});
+
 Console.WriteLine(failures == 0 ? "UsbKeyProbe: PASS" : $"UsbKeyProbe: FAIL ({failures})");
 try { Directory.Delete(root, true); } catch { }
 return failures == 0 ? 0 : 1;
@@ -282,4 +469,95 @@ UsbKeyRecord MakeRecord(string keyId, string volumeGuid, string volumeSerial = "
         true,
         new DateTimeOffset(2026, 12, 8, 0, 0, 0, TimeSpan.Zero),
         null);
+}
+
+string NewVolumeRoot()
+{
+    var path = Path.Combine(root, $"volume-{volumeCounter++}");
+    Directory.CreateDirectory(path);
+    return path;
+}
+
+string TokenPathFor(string volumeRoot) => Path.Combine(volumeRoot, "BandKey", "usb-key.json");
+
+void WriteRawAt(string volumeRoot, byte[] bytes)
+{
+    var path = TokenPathFor(volumeRoot);
+    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    File.WriteAllBytes(path, bytes);
+}
+
+void WriteTokenAt(string volumeRoot, string json) => WriteRawAt(volumeRoot, Encoding.UTF8.GetBytes(json));
+
+(string VolumeRoot, FakeVolumeSource Source, UsbKeyStore Store, UsbKeyEnrollment Enrollment) NewEnrollment(
+    int guidSeed,
+    string? diskSerial = "TESTDISK0001",
+    uint volumeSerial = 0x12345678,
+    string volumeLabel = "BANDKEY-TEST")
+{
+    var volumeRoot = NewVolumeRoot();
+    var source = new FakeVolumeSource(volumeRoot, VolumeGuid(guidSeed), volumeSerial, volumeLabel, diskSerial);
+    var store = new UsbKeyStore(NewStorePath());
+    WriteTokenAt(volumeRoot, ValidJson());
+    return (volumeRoot, source, store, new UsbKeyEnrollment(source, store));
+}
+
+sealed class FakeVolumeSource : IUsbVolumeSource
+{
+    private readonly UsbVolume _volume;
+
+    public FakeVolumeSource(string rootPath, string volumeGuid, uint volumeSerial, string volumeLabel, string? diskSerial)
+    {
+        var fullPath = Path.GetFullPath(rootPath);
+        var normalized = Path.EndsInDirectorySeparator(fullPath)
+            ? fullPath
+            : fullPath + Path.DirectorySeparatorChar;
+        _volume = new UsbVolume(normalized, volumeGuid);
+        VolumeSerial = volumeSerial;
+        VolumeLabel = volumeLabel;
+        DiskSerial = diskSerial;
+    }
+
+    public uint VolumeSerial { get; set; }
+    public string VolumeLabel { get; set; }
+    public string? DiskSerial { get; set; }
+    public bool ThrowOnDescribe { get; set; }
+    public UsbVolume Volume => _volume;
+    public string RootPath => _volume.RootPath;
+    public string VolumeGuid => _volume.VolumeGuid;
+
+    public IReadOnlyList<UsbVolume> Enumerate() => new[] { _volume };
+
+    public UsbVolume? FindByRoot(string driveRoot)
+    {
+        if (string.IsNullOrWhiteSpace(driveRoot))
+        {
+            return null;
+        }
+
+        try
+        {
+            var fullPath = Path.GetFullPath(driveRoot);
+            var normalized = Path.EndsInDirectorySeparator(fullPath)
+                ? fullPath
+                : fullPath + Path.DirectorySeparatorChar;
+            return string.Equals(normalized, _volume.RootPath, StringComparison.OrdinalIgnoreCase)
+                ? _volume
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public UsbVolumeDetails Describe(UsbVolume volume)
+    {
+        if (ThrowOnDescribe)
+        {
+            throw new IOException("fake describe failure");
+        }
+
+        return new UsbVolumeDetails(volume, VolumeSerial, VolumeLabel, DiskSerial);
+    }
 }
