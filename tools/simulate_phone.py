@@ -75,6 +75,11 @@ async def main() -> None:
         default=3.0,
         help="等待 unlock_status 最终状态的秒数",
     )
+    ap.add_argument(
+        "--expect-unlock-error",
+        default=None,
+        help="断言 unlock 被拒绝并返回指定错误码（如 computer_not_locked）",
+    )
     args = ap.parse_args()
 
     key = load_or_create_key(args.keyfile)
@@ -153,6 +158,23 @@ async def main() -> None:
         }))
         result = json.loads(await ws.recv())
         print("unlock_result:", json.dumps(result, ensure_ascii=False))
+        if args.expect_unlock_error:
+            if result.get("type") == "error":
+                actual_code = result.get("payload", {}).get("code")
+            else:
+                actual_code = None
+            if result.get("type") == "unlock_result" and result.get("payload", {}).get("accepted"):
+                raise SystemExit(
+                    "expected unlock error "
+                    f"{args.expect_unlock_error}, but the unlock was accepted"
+                )
+            if actual_code != args.expect_unlock_error:
+                raise SystemExit(
+                    "expected unlock error "
+                    f"{args.expect_unlock_error}, got {actual_code or result.get('type')}"
+                )
+            return
+
         accepted = result.get("type") == "unlock_result" and result.get("payload", {}).get("accepted")
         final_state = None
         if accepted:

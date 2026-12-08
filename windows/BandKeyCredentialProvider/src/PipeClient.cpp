@@ -130,6 +130,14 @@ void PipeClient::Run()
             pipe_ = pipe;
         }
 
+        // LogonUI 可能以 CredUI/PLAP 等场景加载 CP；连接后首行上报场景，
+        // 服务据此决定是否允许把保存的密码投递给登录界面。
+        const int scenario = static_cast<int>(owner_.UsageScenario());
+        if (scenario > 0)
+        {
+            SendLine("CP_SCENARIO:" + std::to_string(scenario));
+        }
+
         std::string pending;
         char buffer[256] = {};
         while (WaitForSingleObject(stopEvent_, 0) == WAIT_TIMEOUT)

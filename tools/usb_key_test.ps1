@@ -47,10 +47,148 @@ function Start-ServiceJob {
 
     return Start-Job -ScriptBlock {
         param($d, $serviceDll, $config, $listenPort, $suffix, $usbRoot, $lanTcp, $lanUdp)
-        & $d $serviceDll --urls "http://127.0.0.1:$listenPort" --config $config --dev `
+        & $d $serviceDll --urls "http://127.0.0.1:$listenPort" --config $config --pair-pin 123456 --dev `
             --usb-test-root $usbRoot --pipe-suffix $suffix `
             --lan-tcp-port $lanTcp --lan-udp-port $lanUdp
     } -ArgumentList $Dotnet, $Dll, $Config, $Port, $Suffix, $UsbRoot, $LanTcp, $LanUdp
+}
+
+function Get-ProbeLines {
+    param([string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) { return @() }
+    for ($attempt = 0; $attempt -lt 5; $attempt++) {
+        try {
+            return @([System.IO.File]::ReadAllLines($Path))
+        }
+        catch [System.IO.IOException] {
+            Start-Sleep -Milliseconds 50
+        }
+    }
+    return @()
+}
+
+function Get-AutoUnlockCount {
+    param([string]$Path)
+
+    return @(Get-ProbeLines $Path | Where-Object { $_ -like 'AUTO_UNLOCK:*' }).Count
+}
+
+function Wait-AutoUnlockCount {
+    param([string]$Path, [int]$Minimum, [int]$TimeoutSeconds = 8)
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if ((Get-AutoUnlockCount $Path) -ge $Minimum) { return $true }
+        Start-Sleep -Milliseconds 100
+    }
+    return $false
+}
+
+function Wait-ProbeLine {
+    param([string]$Path, [string]$Line, [int]$TimeoutSeconds = 10)
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (@(Get-ProbeLines $Path | Where-Object { $_ -eq $Line }).Count -gt 0) { return $true }
+        Start-Sleep -Milliseconds 100
+    }
+    return $false
+}
+
+function Wait-Status {
+    param([string]$TrayPipe, [scriptblock]$Predicate, [string]$Description,
+        [int]$TimeoutSeconds = 5)
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $status = $null
+    while ((Get-Date) -lt $deadline) {
+        $status = Invoke-TrayPipe $TrayPipe @{ cmd = 'GET_STATUS' }
+        if (& $Predicate $status) { return $status }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "status condition not met: $Description ($($status | ConvertTo-Json -Compress))"
+}
+
+function Start-FakeCpJob {
+    param([string]$PipeName, [int]$Scenario, [string]$ProbeOut, [string]$ReadyMarker)
+
+    return Start-Job -ScriptBlock {
+        param($pipeName, $scenario, $out, $marker)
+        $pipe = [System.IO.Pipes.NamedPipeClientStream]::new(
+            '.',
+            $pipeName,
+            [System.IO.Pipes.PipeDirection]::InOut,
+            [System.IO.Pipes.PipeOptions]::Asynchronous)
+        try {
+            $pipe.Connect(10000)
+            $utf8 = New-Object System.Text.UTF8Encoding($false)
+            $reader = [System.IO.StreamReader]::new($pipe, $utf8, $false, 1024, $true)
+            $writer = [System.IO.StreamWriter]::new($pipe, $utf8, 1024, $true)
+            $writer.AutoFlush = $true
+            if ($scenario -gt 0) {
+                $writer.WriteLine("CP_SCENARIO:$scenario")
+            }
+
+            # The service sends UNLOCK_READY once on connect and again after parsing
+            # CP_SCENARIO; receiving the second line means the scenario line is applied.
+            $requiredReady = if ($scenario -gt 0) { 2 } else { 1 }
+            $readyCount = 0
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            $task = $reader.ReadLineAsync()
+            while ($watch.Elapsed.TotalSeconds -lt 300) {
+                if (-not $task.Wait(200)) { continue }
+                $line = $task.Result
+                if ($null -eq $line) { break }
+                Add-Content -LiteralPath $out -Value $line
+                if ($line -like 'UNLOCK_READY:*') {
+                    $readyCount++
+                    if ($readyCount -eq $requiredReady) {
+                        Add-Content -LiteralPath $out -Value $marker
+                    }
+                }
+                elseif ($line -like 'AUTO_UNLOCK:*') {
+                    $id = $line.Substring('AUTO_UNLOCK:'.Length)
+                    $writer.WriteLine("AUTO_UNLOCK_ACK:$id")
+                    $writer.WriteLine("AUTO_UNLOCK_SUBMITTED:$id")
+                    $writer.WriteLine("UNLOCK_RESULT:${id}:success")
+                }
+                $task = $reader.ReadLineAsync()
+            }
+        }
+        finally {
+            $pipe.Dispose()
+        }
+    } -ArgumentList $PipeName, $Scenario, $ProbeOut, $ReadyMarker
+}
+
+function Wait-FakeCpReady {
+    param([string]$TrayPipe, [string]$ProbeOut, [string]$ReadyMarker,
+        [int]$TimeoutSeconds = 10)
+
+    if (-not (Wait-ProbeLine $ProbeOut $ReadyMarker $TimeoutSeconds)) {
+        # Services without CP_SCENARIO support never resend UNLOCK_READY; give the
+        # scenario line time to reach the service before the replug assertions.
+        Start-Sleep -Milliseconds 300
+    }
+    return Invoke-TrayPipe $TrayPipe @{ cmd = 'GET_STATUS' }
+}
+
+function Stop-FakeCpJob {
+    param($Job, [string]$TrayPipe)
+
+    if ($Job) {
+        Stop-Job $Job -ErrorAction SilentlyContinue
+        Remove-Job $Job -Force -ErrorAction SilentlyContinue
+    }
+
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        $status = Invoke-TrayPipe $TrayPipe @{ cmd = 'GET_STATUS' }
+        if ($status.credentialProviderConnected -ne $true) { return }
+        Start-Sleep -Milliseconds 100
+    }
+    throw 'fake credential provider did not disconnect'
 }
 
 function Wait-ServiceReady {
@@ -105,6 +243,10 @@ $runDir = Join-Path $env:TEMP "bandkey_usb_key$suffix"
 $usbRoot = Join-Path $env:TEMP "bandkey_usb_volume$suffix"
 $cfg = Join-Path $runDir 'devices.json'
 $trayPipe = 'BandKeyTrayPipe' + $suffix
+$cpPipe = 'BandKeyPipe' + $suffix
+$client = Join-Path $root 'tools\simulate_phone.py'
+$phoneKey = Join-Path $runDir 'phone_key.pem'
+$probeOut = Join-Path $runDir 'cp-probe.log'
 $tokenDir = Join-Path $usbRoot 'BandKey'
 $tokenPath = Join-Path $tokenDir 'usb-key.json'
 $port = Get-FreeTcpPort
@@ -116,6 +258,7 @@ New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 New-Item -ItemType Directory -Force -Path $tokenDir | Out-Null
 
 $serviceJob = $null
+$fakeCpJob = $null
 try {
     $serviceJob = Start-ServiceJob $dotnet $dll $cfg $port $suffix $usbRoot $lanTcpPort $lanUdpPort
     Wait-ServiceReady $port
@@ -226,9 +369,115 @@ try {
         throw "failed registration changed the key list: $($list | ConvertTo-Json -Compress)"
     }
 
+    # ===== Login scenario gate (Task 7): fake CP reports CP_SCENARIO first. =====
+    # The oversize-token test overwrote the token file; restore a valid token.
+    [System.IO.File]::WriteAllText($tokenPath, $token, (New-Object System.Text.UTF8Encoding($false)))
+    $list = Invoke-TrayPipe $trayPipe @{ cmd = 'LIST_USB_KEYS' }
+    if (@($list.keys).Count -ne 1 -or @($list.keys)[0].keyId -ne $savedKeyId) {
+        throw "usb key missing before scenario tests: $($list | ConvertTo-Json -Compress)"
+    }
+
+    # 1. Legacy CP without CP_SCENARIO stays compatible and still triggers.
+    $marker = 'CP_READY_' + [guid]::NewGuid().ToString('N')
+    $fakeCpJob = Start-FakeCpJob $cpPipe 0 $probeOut $marker
+    $status = Wait-FakeCpReady $trayPipe $probeOut $marker
+    if ($status.isLocked -ne $true) {
+        throw "legacy CP without CP_SCENARIO should stay unlocked: $($status | ConvertTo-Json -Compress)"
+    }
+    $before = Get-AutoUnlockCount $probeOut
+    $null = Invoke-TrayPipe $trayPipe @{ cmd = 'USB_TEST_REPLUG' }
+    if (-not (Wait-AutoUnlockCount $probeOut ($before + 1) 8)) {
+        throw "legacy CP did not receive AUTO_UNLOCK (count=$before)"
+    }
+
+    # 2. CP_SCENARIO:2 (unlock screen): replug triggers and records activity.
+    Stop-FakeCpJob $fakeCpJob $trayPipe
+    $fakeCpJob = $null
+    $marker = 'CP_READY_' + [guid]::NewGuid().ToString('N')
+    $fakeCpJob = Start-FakeCpJob $cpPipe 2 $probeOut $marker
+    $status = Wait-FakeCpReady $trayPipe $probeOut $marker
+    if ($status.isLocked -ne $true) {
+        throw "CP_SCENARIO:2 should allow unlock: $($status | ConvertTo-Json -Compress)"
+    }
+    $before = Get-AutoUnlockCount $probeOut
+    $null = Invoke-TrayPipe $trayPipe @{ cmd = 'USB_TEST_REPLUG' }
+    if (-not (Wait-AutoUnlockCount $probeOut ($before + 1) 8)) {
+        throw "CP_SCENARIO:2 did not receive AUTO_UNLOCK (count=$before)"
+    }
+    $null = Wait-Status $trayPipe { param($s) $s.lastUnlockMethod -eq 'usb' } `
+        'lastUnlockMethod=usb' 5
+    $list = Invoke-TrayPipe $trayPipe @{ cmd = 'LIST_USB_KEYS' }
+    $key = @($list.keys)[0]
+    if ($null -eq $key -or $null -eq $key.lastUsedAt) {
+        throw "usb key lastUsedAt was not recorded: $($list | ConvertTo-Json -Compress)"
+    }
+
+    # 3. No replug: the AUTO_UNLOCK count stays unchanged.
+    $steady = Get-AutoUnlockCount $probeOut
+    Start-Sleep -Seconds 3
+    if ((Get-AutoUnlockCount $probeOut) -ne $steady) {
+        throw "AUTO_UNLOCK repeated without a replug (count=$steady -> $(Get-AutoUnlockCount $probeOut))"
+    }
+
+    # 4. A second replug adds exactly one AUTO_UNLOCK.
+    $before = Get-AutoUnlockCount $probeOut
+    $null = Invoke-TrayPipe $trayPipe @{ cmd = 'USB_TEST_REPLUG' }
+    if (-not (Wait-AutoUnlockCount $probeOut ($before + 1) 8)) {
+        throw "second replug did not receive AUTO_UNLOCK (count=$before)"
+    }
+    Start-Sleep -Seconds 2
+    if ((Get-AutoUnlockCount $probeOut) -ne ($before + 1)) {
+        throw "second replug produced more than one AUTO_UNLOCK (count=$before -> $(Get-AutoUnlockCount $probeOut))"
+    }
+
+    # 5. CP_SCENARIO:3 (CredUI): replug must not deliver AUTO_UNLOCK.
+    Stop-FakeCpJob $fakeCpJob $trayPipe
+    $fakeCpJob = $null
+    $marker = 'CP_READY_' + [guid]::NewGuid().ToString('N')
+    $fakeCpJob = Start-FakeCpJob $cpPipe 3 $probeOut $marker
+    $status = Wait-FakeCpReady $trayPipe $probeOut $marker
+    if ($status.isLocked -ne $false) {
+        throw "CP_SCENARIO:3 should deny unlock: $($status | ConvertTo-Json -Compress)"
+    }
+    $before = Get-AutoUnlockCount $probeOut
+    $null = Invoke-TrayPipe $trayPipe @{ cmd = 'USB_TEST_REPLUG' }
+    Start-Sleep -Seconds 3
+    $after = Get-AutoUnlockCount $probeOut
+    if ($after -ne $before) {
+        throw "CredUI scenario received AUTO_UNLOCK (count=$before -> $after)"
+    }
+
+    # 6. In scenario 3 a paired phone unlock is rejected with computer_not_locked.
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/pairing/open" `
+        -ContentType 'application/json' -Body '{}' -TimeoutSec 5 | Out-Null
+    & python $client --url "ws://127.0.0.1:$port/bandkey" --keyfile $phoneKey `
+        --pin 123456 --expect-unlock-error computer_not_locked
+    if ($LASTEXITCODE -ne 0) {
+        throw "phone unlock in CredUI scenario did not fail with computer_not_locked (exit=$LASTEXITCODE)"
+    }
+
+    # 7. Switching back to CP_SCENARIO:2 restores USB triggering.
+    Stop-FakeCpJob $fakeCpJob $trayPipe
+    $fakeCpJob = $null
+    $marker = 'CP_READY_' + [guid]::NewGuid().ToString('N')
+    $fakeCpJob = Start-FakeCpJob $cpPipe 2 $probeOut $marker
+    $status = Wait-FakeCpReady $trayPipe $probeOut $marker
+    if ($status.isLocked -ne $true) {
+        throw "switching back to CP_SCENARIO:2 should allow unlock: $($status | ConvertTo-Json -Compress)"
+    }
+    $before = Get-AutoUnlockCount $probeOut
+    $null = Invoke-TrayPipe $trayPipe @{ cmd = 'USB_TEST_REPLUG' }
+    if (-not (Wait-AutoUnlockCount $probeOut ($before + 1) 8)) {
+        throw "CP_SCENARIO:2 after CredUI did not receive AUTO_UNLOCK (count=$before)"
+    }
+
     Write-Output 'usb_key_test: PASS'
 }
 finally {
+    if ($fakeCpJob) {
+        Stop-Job $fakeCpJob -ErrorAction SilentlyContinue
+        Remove-Job $fakeCpJob -Force -ErrorAction SilentlyContinue
+    }
     Stop-ServiceJob $serviceJob $suffix
     if ($env:BANDKEY_TEST_VERBOSE -eq '1') {
         Write-Output '===== SERVICE LOG ====='

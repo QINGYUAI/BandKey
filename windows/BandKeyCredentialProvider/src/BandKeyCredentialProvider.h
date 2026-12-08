@@ -83,7 +83,7 @@ public:
     IFACEMETHODIMP GetCredentialAt(DWORD dwIndex, ICredentialProviderCredential** ppcpc) override;
 
     void NotifyCredentialsChanged();
-    CREDENTIAL_PROVIDER_USAGE_SCENARIO UsageScenario() const { return usageScenario_; }
+    CREDENTIAL_PROVIDER_USAGE_SCENARIO UsageScenario() const { return usageScenario_.load(); }
     ULONG AuthPackage() const { return authPackage_; }
     bool AuthPackageValid() const { return authPackageValid_; }
 
@@ -91,7 +91,8 @@ private:
     ~BandKeyCredentialProvider();
 
     std::atomic<ULONG> refCount_ = 1;
-    CREDENTIAL_PROVIDER_USAGE_SCENARIO usageScenario_ = CPUS_INVALID;
+    // LogonUI 在 SetUsageScenario 写入，管道线程读取 CP_SCENARIO 和自动解锁兜底。
+    std::atomic<CREDENTIAL_PROVIDER_USAGE_SCENARIO> usageScenario_ = CPUS_INVALID;
     ULONG authPackage_ = 0;
     bool authPackageValid_ = false;
     ICredentialProviderEvents* events_ = nullptr;
@@ -138,6 +139,7 @@ public:
     void OnAutoUnlock(long long requestId);
     void OnLegacyUnlock();
     bool AutoUnlockPending() const { return autoUnlockPending_.load(); }
+    CREDENTIAL_PROVIDER_USAGE_SCENARIO UsageScenario() const { return provider_.UsageScenario(); }
 
 private:
     ~BandKeyCredential();

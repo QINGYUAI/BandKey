@@ -120,10 +120,14 @@ public static class MessageRouter
                     var credentialRejected = context.AutoUnlock.CredentialRejected;
                     var providerConnected = context.Pipes.IsCredentialProviderConnected;
                     var scenarioActive = context.Pipes.IsUnlockScenarioActive;
+                    // 开发模式仅当 CP 已连接且场景被拒绝时收紧；没有 CP 时保持旧的宽松行为。
+                    var scenarioAllowed = context.DevMode
+                        ? !providerConnected || scenarioActive
+                        : scenarioActive;
                     var ready = paired
                                 && (context.DevMode || credentialSet)
                                 && !credentialRejected
-                                && scenarioActive;
+                                && scenarioAllowed;
 
                     return Ok(MessageTypes.StatusResult, new StatusResponse(
                         MessageTypes.ProtocolVersion,
@@ -166,11 +170,12 @@ public static class MessageRouter
                             return Error("password_invalid",
                                 "保存的 Windows 密码已被系统拒绝，请在电脑托盘重新设置");
                         }
+                    }
 
-                        if (!context.Pipes.IsUnlockScenarioActive)
-                        {
-                            return Error("computer_not_locked", "电脑当前未锁定或解锁组件未就绪");
-                        }
+                    if (!context.Pipes.IsUnlockScenarioActive
+                        && (!context.DevMode || context.Pipes.IsCredentialProviderConnected))
+                    {
+                        return Error("computer_not_locked", "电脑当前未锁定或解锁组件未就绪");
                     }
 
                     var requestId = context.AutoUnlock.RequestAutoUnlock();

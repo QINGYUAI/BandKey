@@ -232,7 +232,7 @@ IFACEMETHODIMP_(ULONG) BandKeyCredentialProvider::Release()
 
 IFACEMETHODIMP BandKeyCredentialProvider::SetUsageScenario(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus, DWORD)
 {
-    usageScenario_ = cpus;
+    usageScenario_.store(cpus);
 
     const HRESULT hr = RetrieveNegotiateAuthPackage(&authPackage_);
     if (FAILED(hr))
@@ -635,6 +635,17 @@ void BandKeyCredential::OnAutoUnlock(long long requestId)
         return;
     }
 
+    // 服务端门禁之外的最后一道防线：场景行可能尚未到达服务，
+    // 或服务是未实现 CP_SCENARIO 的旧版本。非登录场景绝不提交凭据。
+    const CREDENTIAL_PROVIDER_USAGE_SCENARIO scenario = provider_.UsageScenario();
+    if (scenario != CPUS_LOGON && scenario != CPUS_UNLOCK_WORKSTATION)
+    {
+        CpLog("OnAutoUnlock requestId=%lld rejected cpus=%d", requestId, static_cast<int>(scenario));
+        pipe_.SendLine("AUTO_UNLOCK_ACK:" + std::to_string(requestId));
+        pipe_.SendLine("UNLOCK_RESULT:" + std::to_string(requestId) + ":not_login_scenario");
+        return;
+    }
+
     autoUnlockRequestId_ = requestId;
     autoUnlockPending_ = true;
     authorized_ = true;
@@ -661,10 +672,10 @@ std::wstring BandKeyCredential::StatusText() const
 {
     if (authorized_ && autoUnlockPending_)
     {
-        return L"手机已授权，正在解锁…";
+        return L"已收到解锁授权，正在解锁…";
     }
 
-    return unlockReady_ ? L"等待手机确认解锁" : L"手机未连接";
+    return unlockReady_ ? L"等待手机或 U 盘解锁" : L"未检测到可用钥匙";
 }
 
 void BandKeyCredential::RefreshFields()

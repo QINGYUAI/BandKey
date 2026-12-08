@@ -49,6 +49,8 @@ public sealed class PipeServer : IAsyncDisposable, IUnlockScenarioGate
     private LanListener? _lan;
     // 场景门禁会被 watcher 在持有自身锁时读取，因此保持无锁快照。
     private volatile bool _cpConnected;
+    // -1：已连接但未上报场景（旧版 CP，兼容放行）；0：场景被拒绝；1/2：登录/解锁场景。
+    private volatile int _cpScenario = -1;
 
     public PipeServer(
         DeviceStore store,
@@ -90,10 +92,24 @@ public sealed class PipeServer : IAsyncDisposable, IUnlockScenarioGate
     public int UsbKeyCount => _usbKeys.Count;
 
     /// <summary>
-    /// 登录场景门禁占位实现（Task 7 会用 CP_SCENARIO 收紧）：
-    /// 开发模式视为已处于可解锁场景，生产模式要求凭据提供程序已连接。
+    /// 登录场景门禁：CP 已连接且未上报场景（旧版 CP）或上报了登录/解锁场景时允许。
+    /// watcher 可能在持有自身锁时读取，因此不能获取 _gate。
     /// </summary>
-    public bool IsUnlockScenarioActive => _devMode || _cpConnected;
+    public bool IsUnlockScenarioActive
+    {
+        get
+        {
+            // 与 OnAutoUnlockRequested 的快照顺序一致：先读连接状态，再读场景；
+            // 连接时先写场景、再写连接状态，避免读到新连接配旧场景。
+            if (!_cpConnected)
+            {
+                return false;
+            }
+
+            var scenario = _cpScenario;
+            return scenario == -1 || scenario == 1 || scenario == 2;
+        }
+    }
 
     public bool IsCredentialProviderConnected
     {
@@ -116,12 +132,12 @@ public sealed class PipeServer : IAsyncDisposable, IUnlockScenarioGate
 
     public void BroadcastReady()
     {
-        SendToCp($"UNLOCK_READY:{(_state.UnlockReady ? "true" : "false")}");
+        SendToCp($"UNLOCK_READY:{(_state.UnlockReady && IsUnlockScenarioActive ? "true" : "false")}");
     }
 
     private void OnUnlockReadyChanged(bool ready)
     {
-        SendToCp($"UNLOCK_READY:{(ready ? "true" : "false")}");
+        SendToCp($"UNLOCK_READY:{(ready && IsUnlockScenarioActive ? "true" : "false")}");
     }
 
     private void OnAutoUnlockRequested()
@@ -129,6 +145,19 @@ public sealed class PipeServer : IAsyncDisposable, IUnlockScenarioGate
         var requestId = _state.PendingAutoUnlockRequestId;
         if (requestId is null)
         {
+            return;
+        }
+
+        // 先读连接状态再读场景，与连接时的写入顺序（先场景、后连接）配套。
+        var cpConnected = _cpConnected;
+        var scenario = _cpScenario;
+        if (cpConnected && scenario != -1 && scenario != 1 && scenario != 2)
+        {
+            var deniedRequestId = requestId.Value;
+            _state.CancelPendingAutoUnlock();
+            _outcomes.MarkCompleted(deniedRequestId, false, "not_login_scenario");
+            ServiceLog.Write(
+                $"[pipe] AUTO_UNLOCK:{deniedRequestId} canceled: not a login scenario (cpus={scenario})");
             return;
         }
 
@@ -164,10 +193,11 @@ public sealed class PipeServer : IAsyncDisposable, IUnlockScenarioGate
                     _cpConnection = connection;
                 }
 
+                _cpScenario = -1;
                 _cpConnected = true;
 
                 ServiceLog.Write("[pipe] credential provider connected");
-                SendToCp($"UNLOCK_READY:{(_state.UnlockReady ? "true" : "false")}");
+                SendToCp($"UNLOCK_READY:{(_state.UnlockReady && IsUnlockScenarioActive ? "true" : "false")}");
 
                 var pending = _state.PendingAutoUnlockRequestId;
                 if (pending is not null && !SendToCp($"AUTO_UNLOCK:{pending.Value}"))
@@ -235,6 +265,7 @@ public sealed class PipeServer : IAsyncDisposable, IUnlockScenarioGate
                 if (wasCurrent)
                 {
                     _cpConnected = false;
+                    _cpScenario = -1;
                     _state.CancelPendingAutoUnlock();
                     _outcomes.MarkDisconnected("component_disconnected");
 
@@ -248,6 +279,20 @@ public sealed class PipeServer : IAsyncDisposable, IUnlockScenarioGate
 
     private void HandleCpLine(string line)
     {
+        // CP 连接后的首行场景上报。解析失败或不是登录/解锁场景时一律拒绝。
+        const string scenarioPrefix = "CP_SCENARIO:";
+        if (line.StartsWith(scenarioPrefix, StringComparison.Ordinal))
+        {
+            var value = line[scenarioPrefix.Length..].Trim();
+            var allowed = int.TryParse(value, out var cpus) && (cpus == 1 || cpus == 2);
+            _cpScenario = allowed ? cpus : 0;
+            ServiceLog.Write($"[pipe] CP_SCENARIO:'{value}' allowed={allowed}");
+
+            var ready = _state.UnlockReady && IsUnlockScenarioActive;
+            SendToCp($"UNLOCK_READY:{(ready ? "true" : "false")}");
+            return;
+        }
+
         if (line == "PASSWORD_FAILED")
         {
             ServiceLog.Write("[pipe] credential provider reported PASSWORD_FAILED");
@@ -317,6 +362,7 @@ public sealed class PipeServer : IAsyncDisposable, IUnlockScenarioGate
         if (cleared)
         {
             _cpConnected = false;
+            _cpScenario = -1;
         }
 
         connection.Dispose();
@@ -1140,6 +1186,7 @@ public sealed class PipeServer : IAsyncDisposable, IUnlockScenarioGate
     {
         _cts.Cancel();
         _cpConnected = false;
+        _cpScenario = -1;
         lock (_gate)
         {
             _cpConnection?.Dispose();
