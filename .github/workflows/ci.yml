@@ -38,6 +38,13 @@ jobs:
       - name: Run security regression
         run: python tools/security_regression_test.py
 
+      - name: Run USB key probe
+        run: dotnet run --project tools/UsbKeyProbe/UsbKeyProbe.csproj -c Release --nologo
+
+      - name: Run USB key integration test
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/usb_key_test.ps1
+
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 30

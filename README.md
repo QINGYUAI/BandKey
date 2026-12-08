@@ -1,10 +1,10 @@
 # BandKey（电脑钥匙）
 
-用手机或 NFC 卡解锁 Windows 电脑。BandKey 是一套完整自研实现，包含
+用手机、NFC 卡或 U 盘解锁 Windows 电脑。BandKey 是一套完整自研实现，包含
 Android 客户端、Windows 服务、Winlogon 凭据提供程序、BLE/局域网通道、托盘程序和
 安装脚本。
 
-> 当前版本：`1.9.0` · [下载最新版](https://github.com/QINGYUAI/BandKey/releases/latest) ·
+> 当前版本：`1.10.0` · [下载最新版](https://github.com/QINGYUAI/BandKey/releases/latest) ·
 > [快速开始](docs/getting-started.md) · [文档索引](docs/README.md)
 
 ## 功能
@@ -13,6 +13,8 @@ Android 客户端、Windows 服务、Winlogon 凭据提供程序、BLE/局域网
 - **BLE + 局域网回退**：默认 BLE GATT；失败后自动回退 LAN TCP，也可手动使用
   WebSocket。
 - **NFC 钥匙**：手机读取空白 NDEF 卡，本地匹配令牌后复用同一签名解锁链路。
+- **U 盘钥匙**：在托盘绑定可移动盘；锁屏或欢迎界面插入后自动解锁，一次插入只
+  触发一次。
 - **锁屏/息屏 NFC 自动解锁**：开启后由 Android NFC 系统分发启动，不要求 App 在
   前台；实际可用性受手机厂商策略影响。
 - **桌面小组件**：支持 Android/MIUI 不同尺寸的一键解锁、状态展示和 NFC 开关。
@@ -34,6 +36,7 @@ BLE GATT / LAN TCP / WebSocket
         ▼
 BandKeyService（SYSTEM）
         │  验签、设备授权、DPAPI 凭据
+        │  UsbKeyWatcher：可移动卷 → 自动解锁
         ▼
 BandKeyPipe
         │
@@ -101,6 +104,8 @@ Credential Provider（LogonUI）→ Windows 登录
 - **NFC 自动解锁是尽力而为**：Android 通常只在屏幕解锁后扫描 NFC；锁屏/息屏分发
   取决于厂商 NFC、后台和锁屏策略。当前验证基线是亮屏可用，HyperOS 在真正息屏时
   可能停止轮询或清理后台。
+- **U 盘钥匙是可复制的物理钥匙**：令牌文件可被复制，系统用卷和磁盘序列号阻止
+  换盘，但这不是密码学证明；没有 PIN。丢失 U 盘后应立即删除授权。
 - **小米“小部件中心”需要平台审核**：标准 `AppWidgetProvider` 只保证出现在
   “安卓小部件”。小米小部件中心需要应用商店上架、开放平台申请和审核，不能仅靠
   修改代码绕过。
@@ -159,6 +164,7 @@ Android Release 构建需要本机 `android/keystore.properties` 和 keystore，
 powershell -ExecutionPolicy Bypass -File tools\e2e_test.ps1
 powershell -ExecutionPolicy Bypass -File tools\pipe_e2e_test.ps1
 powershell -ExecutionPolicy Bypass -File tools\pipe_management_test.ps1
+powershell -ExecutionPolicy Bypass -File tools\usb_key_test.ps1
 python tools\lan_smoke_test.py
 python tools\security_regression_test.py
 ```
@@ -195,6 +201,7 @@ dist\latest\BandKey.apk
 | [快速开始](docs/getting-started.md) | 安装、配对、凭据、首次解锁、NFC 入口 |
 | [系统架构](docs/architecture.md) | 组件、通道、时序、端口和运行时数据 |
 | [NFC 解锁](docs/nfc.md) | 卡片格式、绑定、自动解锁和厂商限制 |
+| [U 盘解锁](docs/usb-key.md) | 绑定、插入策略、限制、丢失处理和排障 |
 | [安全模型](docs/security.md) | 密钥、DPAPI、信任边界和威胁模型 |
 | [故障排查](docs/troubleshooting.md) | 服务、连接、凭据、CP、NFC 和日志 |
 | [开发与发布](docs/development.md) | 环境、构建、测试、打包和 GitHub Release |
@@ -207,9 +214,9 @@ dist\latest\BandKey.apk
 ## 版本状态
 
 - 协议版本：v3
-- Android：`1.9.0` / `versionCode 17`
-- Windows Service / Tray：`1.9.0`
-- 最新 Release：[v1.9.0](https://github.com/QINGYUAI/BandKey/releases/tag/v1.9.0)
+- Android：`1.10.0` / `versionCode 18`
+- Windows Service / Tray：`1.10.0`
+- 最新 Release：[v1.10.0](https://github.com/QINGYUAI/BandKey/releases/tag/v1.10.0)
 
 已知待完善：真实 Winlogon 全链路回归、证书登录、心跳与连接状态可视化、安装包体积
 优化。

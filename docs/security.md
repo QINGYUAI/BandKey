@@ -12,6 +12,8 @@ Windows 自身的登录校验，也不能替代 Windows Hello PIN。理解下面
 | 配对记录 | Android App 私有存储 | Android Keystore 加密 |
 | 电脑身份私钥 | `C:\ProgramData\BandKey\server-identity.dat` | DPAPI `LocalMachine` 加密，ACL 限制为 SYSTEM/管理员 |
 | NFC 令牌 | 实体卡 + 手机本地 SHA-256 指纹 | 随机 32 字节令牌；手机记录加密 |
+| U 盘令牌 | `<盘符>\BandKey\usb-key.json` | 随机 32 字节 secret；卷/磁盘标识绑定 |
+| U 盘钥匙授权 | `C:\ProgramData\BandKey\usb-keys.json` | ACL 限制为 SYSTEM/管理员；只保存 secret 的 SHA-256 |
 | Windows账户名与密码 | `C:\ProgramData\BandKey\credential.bundle` | DPAPI `LocalMachine` 加密的单一原子文件 |
 | 旧版兼容凭据 | `credential.dat` / `username.txt` | DPAPI `LocalMachine`；仅用于升级过渡 |
 | 设备授权列表 | Windows 服务数据目录 | ACL 限制为 SYSTEM/管理员 |
@@ -132,6 +134,27 @@ Windows 或域策略拒绝该密码后，服务会标记 `credentialRejected` �
 - 丢失卡片后应在手机端删除对应钥匙，必要时解除配对并重新绑定。
 - 可在锁屏/息屏触发 NFC 的机型，需要额外依赖系统对后台、锁屏和 NFC 的权限控制。
 
+## U 盘钥匙安全边界
+
+- U 盘钥匙是**静态持有型凭据**，与 NFC 卡同级：拿到盘的人可以在登录/锁屏界面
+  触发自动登录。它不是不可克隆的硬件安全密钥，也没有 PIN 或二次确认。
+- 令牌文件可被复制。服务除 `keyId` 和 secret 的 SHA-256 外，还校验卷 GUID、
+  卷序列号以及可用的磁盘序列号，用于阻止把文件复制到另一支盘；这些标识不是
+  密码学证明，不能阻止伪造。
+- 磁盘序列号不可用时记录 `diskSerialBound=false`，只绑定卷标识。此时换盘会被
+  拒绝，但复制整卷镜像并伪造卷序列号属于残余风险；托盘会显示“仅卷标识”。
+- 服务只读取固定路径 `<盘符>\BandKey\usb-key.json`，限制 4 KiB，严格校验 JSON，
+  拒绝重解析点，不执行或解析文件中的其他内容。令牌由托盘以当前用户权限写入，
+  服务对可移动介质只读。
+- 只有凭据提供程序处于 `CPUS_LOGON` / `CPUS_UNLOCK_WORKSTATION` 时才会投递
+  自动解锁。CP 通过 `CP_SCENARIO` 上报场景，并在 `OnAutoUnlock` 中再次检查；
+  CredUI、PLAP 等场景不会提交保存的 Windows 密码。未上报场景的旧版 CP 按兼容
+  行为处理，升级 CP 后必须重启或注销再登录。
+- 一次插入只触发一次；拔出不会自动锁屏；服务重启或开机时已在位的 U 盘需要重新
+  插拔。
+- 删除授权会移除服务端记录并立即拒绝该 `keyId`，但不会擦除已经复制出去的令牌
+  文件。丢失 U 盘后应立即在托盘删除授权。
+
 ## 当前不提供的保护
 
 - 不提供应用内指纹/人脸二次确认；依赖手机系统锁屏和 App 沙箱。
@@ -149,7 +172,8 @@ Windows 或域策略拒绝该密码后，服务会标记 `credentialRejected` �
 1. 为 Windows 账户设置强密码，并保护手机系统锁屏。
 2. 只从官方 Release 下载安装包，并校验 `SHA256SUMS.txt`。
 3. 不要把 TCP `23234`、`47321`、UDP `47322` 暴露到公网。
-4. 丢失手机或卡片后，立即删除对应设备/NFC 钥匙。
+4. 丢失手机或卡片后，立即删除对应设备/NFC 钥匙；丢失 U 盘后立即在托盘删除
+   U 盘钥匙授权。
 5. 更换 Windows 密码后，在托盘重新保存解锁凭据。
 6. 定期删除不再使用的已授权设备。
 7. 旧版本遗留的无 `installId` 授权记录不会自动合并，确认不再使用后应手动撤销。

@@ -32,8 +32,9 @@ Windows 登录。
 | 组件 | 运行位置 | 职责 |
 | --- | --- | --- |
 | `BandKeyService` | Windows 服务，LocalSystem | 接收手机请求、验签、管理设备和凭据、维护最终解锁状态、向 CP 投递请求 |
-| `BandKeyTray` | 当前用户桌面会话 | 托盘 UI、配对 PIN、设备管理、凭据设置、BLE GATT Server、状态展示 |
+| `BandKeyTray` | 当前用户桌面会话 | 托盘 UI、配对 PIN、设备管理、U 盘钥匙绑定、凭据设置、BLE GATT Server、状态展示 |
 | `BandKeyBle` | 托盘进程引用 | BLE GATT 外设、分帧和消息重组 |
+| `UsbKeyWatcher` | Windows 服务进程 | 每 2 秒枚举可移动卷，校验令牌与卷标识，把一次插入转换为一次自动解锁请求 |
 | `BandKeyCredentialProvider` | LogonUI / Winlogon | 读取 DPAPI 凭据、构造登录凭据、调用 KerbInteractiveLogon、回写最终结果 |
 | Android App | 手机 | 配对、保存私钥、发起解锁、NFC 验签、小组件和状态展示 |
 
@@ -115,6 +116,19 @@ PIN 不回传手机，手机只在本地输入。配对窗口外返回 `pairing_
   → 手机 unlock_status 查询最终状态
 ```
 
+U 盘走同一状态机，只替换触发来源：
+
+```text
+U 盘插入（欢迎或锁屏界面，CP 已连接）
+  → UsbKeyWatcher 发现新的可移动卷
+  → 读取 <盘符>\BandKey\usb-key.json，校验 keyId、密钥哈希、卷/磁盘标识
+  → AutoUnlockState.RequestAutoUnlock()
+  → 后续与手机相同：AUTO_UNLOCK → CP 提交凭据 → AUTO_UNLOCK_SUBMITTED / UNLOCK_RESULT
+```
+
+一次插入只触发一次；服务启动时已在位的卷视为已处理，需要重新插拔。U 盘触发不会
+产生手机可见的消息。详见 [usb-key.md](usb-key.md)。
+
 状态只能单向推进：
 
 ```text
@@ -145,8 +159,16 @@ accepted → submitted → succeeded
 | `CLOSE_PAIRING` | 立即关闭配对窗口并清除待确认请求 |
 | `LIST_DEVICES` | 已配对设备列表 |
 | `DELETE_DEVICE` | 删除指定设备 |
+| `LIST_USB_KEYS` | 已绑定 U 盘钥匙列表，盘符和在位状态按卷 GUID 实时匹配 |
+| `CHECK_USB_KEY` | 检查目标可移动卷是否已绑定、是否已有令牌文件 |
+| `REGISTER_USB_KEY` | 登记托盘刚写入的 U 盘令牌并保存授权 |
+| `DELETE_USB_KEY` | 删除指定 U 盘钥匙授权，不修改盘上文件 |
 | `SAVE_CREDENTIAL` | 校验并保存当前用户的 Windows 登录凭据 |
 | `RPC` | BLE 托盘转发的配对/解锁协议 |
+| `USB_TEST_REPLUG` | 仅 `--dev --usb-test-root` 可用，模拟拔出再插入 |
+
+`GET_STATUS` / `GET_SNAPSHOT` 额外返回 `usbKeyCount`；`lastUnlockMethod` 可能为
+`usb`。
 
 HTTP 只保留 `GET /health`；`/status`、`/pairing`、`/devices`、`/credential` 等旧管理
 端点仅在 `--dev` 开发模式注册。联调时可用 `--pipe-suffix _test_xxx` 给管道加后缀，
@@ -159,6 +181,8 @@ HTTP 只保留 `GET /health`；`/status`、`/pairing`、`/devices`、`/credentia
 | 设备与凭据 | `C:\ProgramData\BandKey` |
 | 电脑身份密钥 | `C:\ProgramData\BandKey\server-identity.dat` |
 | Windows 凭据包 | `C:\ProgramData\BandKey\credential.bundle` |
+| U 盘钥匙授权 | `C:\ProgramData\BandKey\usb-keys.json` |
+| U 盘令牌 | `<盘符>\BandKey\usb-key.json` |
 | 旧版兼容凭据 | `C:\ProgramData\BandKey\credential.dat`、`username.txt` |
 | CP 最终结果补交 | `C:\ProgramData\BandKey\outcomes\<requestId>.result` |
 | Windows 服务日志 | `C:\ProgramData\BandKey\service.log` |

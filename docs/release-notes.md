@@ -1,7 +1,32 @@
 # 版本记录
 
-当前最新版本为 `1.9.0`。下载地址：
+当前最新版本为 `1.10.0`。下载地址：
 [GitHub Releases](https://github.com/QINGYUAI/BandKey/releases/latest)。
+
+## 1.10.0
+
+U 盘钥匙与凭据提供程序场景门禁。
+
+- 新增 U 盘解锁：托盘绑定可移动盘，服务每 2 秒枚举卷并校验
+  `<盘符>\BandKey\usb-key.json`、密钥哈希和卷/磁盘标识，通过现有自动解锁链路
+  提交 Windows 登录。
+- 一次插入只触发一次；已登录、CP 未连接、凭据不可用或已有待处理请求时插入无效；
+  开机或服务重启时已在位的 U 盘需要重新插拔。
+- 绑定记录持久化到 `C:\ProgramData\BandKey\usb-keys.json`；磁盘序列号不可用时
+  标记“仅卷标识”。删除授权不会修改盘上令牌文件。
+- 托盘新增“U 盘钥匙…”管理窗口，支持绑定、删除、在位状态和最近使用时间。
+- 凭据提供程序新增使用场景门禁：只有 `CPUS_LOGON` / `CPUS_UNLOCK_WORKSTATION`
+  接受自动解锁，CredUI、PLAP 等场景返回 `not_login_scenario`，不提交保存的密码；
+  旧版 CP 未上报场景时保持兼容。
+- 新增 `tools/UsbKeyProbe` 和 `tools/usb_key_test.ps1`，覆盖令牌、存储、卷标识、
+  插入状态机、场景门禁和完整解锁链路；CI 增加 U 盘 probe 与集成测试。
+- 新增 [U 盘解锁](usb-key.md) 文档，并同步架构、安全和文档索引。
+- 版本升级至 `1.10.0 / versionCode 18`。
+
+升级说明：
+
+- 凭据提供程序更新后仍需重启或注销再登录，否则 LogonUI 可能继续加载旧 DLL，
+  场景门禁不会生效。
 
 ## 1.9.0
 
