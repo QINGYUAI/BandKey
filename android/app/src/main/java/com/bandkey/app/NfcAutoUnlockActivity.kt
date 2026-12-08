@@ -46,7 +46,7 @@ class NfcAutoUnlockActivity : QuickActionActivity() {
         setActionTitle("NFC 自动解锁")
         setBadge("NFC")
         setStatus("正在读取卡片…", BkColor.TEXT)
-        setDetail("请保持卡片贴近手机感应区。")
+        setDetail("保持卡片贴近感应区。")
 
         NfcDiagnostics.record(
             this,
@@ -58,7 +58,7 @@ class NfcAutoUnlockActivity : QuickActionActivity() {
             showFailure(
                 title = "NFC 自动解锁未开启",
                 message = "系统已识别到卡片，但自动解锁开关处于关闭状态",
-                detail = "请在 BandKey「设置」中开启「息屏 NFC 自动解锁」后重新贴卡。"
+                detail = "在 BandKey「设置」中开启后重新贴卡。"
             )
             return
         }
@@ -68,7 +68,7 @@ class NfcAutoUnlockActivity : QuickActionActivity() {
             showFailure(
                 title = "NFC 不可用",
                 message = "请先在系统设置中开启 NFC",
-                detail = "开启后重新贴卡，即可自动发起解锁。"
+                detail = "开启后重新贴卡。"
             )
             return
         }
@@ -85,7 +85,7 @@ class NfcAutoUnlockActivity : QuickActionActivity() {
             showFailure(
                 title = "未识别到卡片",
                 message = "系统没有提供 NFC 标签数据",
-                detail = "请重新贴卡；如仍失败，请先在 BandKey 中确认 NFC 已开启。"
+                detail = "重新贴卡；仍失败请确认 NFC 已开启。"
             )
             return
         }
@@ -120,7 +120,7 @@ class NfcAutoUnlockActivity : QuickActionActivity() {
             showFailure(
                 title = "读取失败",
                 message = "没有读取到 NDEF 数据，请重新贴卡",
-                detail = "请确认卡片是 BandKey 已写入的 NDEF 钥匙卡。"
+                detail = "请使用 BandKey 写入的钥匙卡。"
             )
             return
         }
@@ -157,7 +157,7 @@ class NfcAutoUnlockActivity : QuickActionActivity() {
             showFailure(
                 title = "尚未配对",
                 message = "请先打开 BandKey 完成电脑配对",
-                detail = "NFC 钥匙验证通过，但本机没有可用的电脑配对信息。"
+                detail = "钥匙验证通过，但本机没有电脑配对信息。"
             )
             return
         }
@@ -170,8 +170,8 @@ class NfcAutoUnlockActivity : QuickActionActivity() {
         }
         NfcDiagnostics.record(this, "验证通过", "key=${key.hint}")
 
-        setBadge("NFC VERIFIED", BkColor.MINT)
-        setStatus("NFC 钥匙验证通过", BkColor.MINT)
+        setBadge("已验证", BkColor.GOOD)
+        setStatus("NFC 钥匙验证通过", BkColor.GOOD)
         setDetail("${key.hint} · 正在连接电脑…")
         runBackgroundUnlock(method = "nfc", keyHint = key.hint)
     }

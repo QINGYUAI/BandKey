@@ -7,29 +7,30 @@ namespace BandKeyTray;
 
 internal static class TechPalette
 {
-    public static readonly Color Background = Color.FromArgb(5, 7, 11);
-    public static readonly Color BackgroundSoft = Color.FromArgb(8, 12, 18);
-    public static readonly Color Surface = Color.FromArgb(13, 19, 28);
-    public static readonly Color SurfaceAlt = Color.FromArgb(17, 26, 38);
-    public static readonly Color Field = Color.FromArgb(8, 13, 21);
-    public static readonly Color Border = Color.FromArgb(40, 64, 77);
-    public static readonly Color BorderSoft = Color.FromArgb(22, 36, 47);
-    public static readonly Color Mint = Color.FromArgb(99, 242, 207);
-    public static readonly Color MintDeep = Color.FromArgb(46, 211, 176);
-    public static readonly Color Cyan = Mint;
-    public static readonly Color CyanDeep = MintDeep;
-    public static readonly Color Violet = Color.FromArgb(139, 92, 246);
-    public static readonly Color VioletBright = Color.FromArgb(124, 92, 255);
-    public static readonly Color Text = Color.FromArgb(232, 248, 247);
-    public static readonly Color Muted = Color.FromArgb(143, 163, 175);
-    public static readonly Color Dim = Color.FromArgb(92, 108, 125);
-    public static readonly Color Success = Mint;
-    public static readonly Color Warning = Color.FromArgb(245, 185, 85);
-    public static readonly Color Danger = Color.FromArgb(255, 107, 129);
-
-    public static readonly Color Ready = Mint;
-    public static readonly Color Identity = Violet;
-    public static readonly Color Waiting = Warning;
+    public static Color Background => TechAppearance.Palette.Background;
+    public static Color BackgroundSoft => TechAppearance.Palette.BackgroundSoft;
+    public static Color Surface => TechAppearance.Palette.Surface;
+    public static Color SurfaceAlt => TechAppearance.Palette.SurfaceAlt;
+    public static Color Field => TechAppearance.Palette.Field;
+    public static Color Border => TechAppearance.Palette.Border;
+    public static Color BorderSoft => TechAppearance.Palette.BorderSoft;
+    public static Color Mint => TechAppearance.Palette.Mint;
+    public static Color MintDeep => TechAppearance.Palette.MintDeep;
+    public static Color Cyan => TechAppearance.Palette.Cyan;
+    public static Color CyanDeep => TechAppearance.Palette.CyanDeep;
+    public static Color Violet => TechAppearance.Palette.Violet;
+    public static Color VioletBright => TechAppearance.Palette.VioletBright;
+    public static Color Text => TechAppearance.Palette.Text;
+    public static Color Muted => TechAppearance.Palette.Muted;
+    public static Color Dim => TechAppearance.Palette.Dim;
+    public static Color Success => TechAppearance.Palette.Success;
+    public static Color Warning => TechAppearance.Palette.Warning;
+    public static Color Danger => TechAppearance.Palette.Danger;
+    public static Color Ready => TechAppearance.Palette.Ready;
+    public static Color Identity => TechAppearance.Palette.Identity;
+    public static Color Waiting => TechAppearance.Palette.Waiting;
+    public static Color AccentInk => TechAppearance.Palette.AccentInk;
+    public static Color AccentSoft => TechAppearance.Palette.AccentSoft;
 
     public static readonly Font Body = new("Microsoft YaHei UI", 9.5f);
     public static readonly Font BodyBold = new("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
@@ -38,9 +39,15 @@ internal static class TechPalette
     public static readonly Font Title = new("Microsoft YaHei UI", 12f, FontStyle.Bold);
     public static readonly Font Display = new("Microsoft YaHei UI", 16f, FontStyle.Bold);
     public static readonly Font Mono = new("Consolas", 9f);
+    public static readonly Font MonoSmall = new("Consolas", 8.25f);
     public static readonly Font Pin = new("Consolas", 30f, FontStyle.Bold);
-    public static readonly Font RingValue = new("Microsoft YaHei UI", 16f, FontStyle.Bold);
-    public static readonly Font MetricValue = new("Microsoft YaHei UI", 12f, FontStyle.Bold);
+    public static readonly Font HeroTitle = new("Microsoft YaHei UI", 20f, FontStyle.Bold);
+    public static readonly Font SectionTitle = new("Microsoft YaHei UI", 8.75f, FontStyle.Bold);
+    public static readonly Font Micro = new("Microsoft YaHei UI", 7.5f);
+    public static readonly Font SmallBold = new("Microsoft YaHei UI", 8.25f, FontStyle.Bold);
+    public static readonly Font MetricCaption = new("Microsoft YaHei UI", 8.25f);
+    public static readonly Font MetricValue = new("Microsoft YaHei UI", 9.75f, FontStyle.Bold);
+    public static readonly Font Chevron = new("Segoe UI", 14f);
     public static readonly Font Button = new("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
 }
 
@@ -89,6 +96,34 @@ internal static class TechMotion
 
 internal static class TechDraw
 {
+    /// <summary>
+    /// 先铺满控件矩形，避免圆角外侧露出未绘制的黑色区域。
+    /// </summary>
+    public static void FillBackdrop(Graphics graphics, Control control)
+    {
+        using var brush = new SolidBrush(BackdropColor(control));
+        graphics.FillRectangle(brush, control.ClientRectangle);
+    }
+
+    public static Color BackdropColor(Control control)
+    {
+        for (var parent = control.Parent; parent != null; parent = parent.Parent)
+        {
+            if (parent is TechCard card)
+            {
+                return card.CardColor;
+            }
+
+            var color = parent.BackColor;
+            if (color.A == 255 && color != Color.Transparent)
+            {
+                return color;
+            }
+        }
+
+        return TechPalette.Surface;
+    }
+
     public static GraphicsPath RoundedRect(RectangleF rect, float radius)
     {
         var path = new GraphicsPath();
@@ -120,6 +155,44 @@ internal static class TechDraw
     public static Color Alpha(Color color, int alpha)
     {
         return Color.FromArgb(Math.Clamp(alpha, 0, 255), color);
+    }
+
+    public static void DrawShield(Graphics graphics, Pen pen, RectangleF rect, bool check = false)
+    {
+        var left = rect.Left;
+        var top = rect.Top;
+        var width = rect.Width;
+        var height = rect.Height;
+        using var path = new GraphicsPath();
+        path.AddLine(left + width * 0.5f, top, left + width, top + height * 0.2f);
+        path.AddLine(left + width, top + height * 0.2f, left + width, top + height * 0.48f);
+        path.AddBezier(
+            left + width, top + height * 0.48f,
+            left + width, top + height * 0.72f,
+            left + width * 0.82f, top + height * 0.91f,
+            left + width * 0.5f, top + height);
+        path.AddBezier(
+            left + width * 0.5f, top + height,
+            left + width * 0.18f, top + height * 0.91f,
+            left, top + height * 0.72f,
+            left, top + height * 0.48f);
+        path.AddLine(left, top + height * 0.48f, left, top + height * 0.2f);
+        path.CloseFigure();
+        graphics.DrawPath(pen, path);
+
+        if (!check)
+        {
+            return;
+        }
+
+        graphics.DrawLine(
+            pen,
+            left + width * 0.3f, top + height * 0.48f,
+            left + width * 0.46f, top + height * 0.63f);
+        graphics.DrawLine(
+            pen,
+            left + width * 0.46f, top + height * 0.63f,
+            left + width * 0.72f, top + height * 0.35f);
     }
 }
 
@@ -156,7 +229,7 @@ internal class TechForm : Form
         AutoScaleMode = AutoScaleMode.None;
         ClientSize = clientSize;
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = TechPalette.Background;
+        BackColor = TechPalette.Surface;
         ForeColor = TechPalette.Text;
         Font = TechPalette.Body;
 #if DEBUG
@@ -175,33 +248,53 @@ internal class TechForm : Form
         var titleBar = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 62,
-            BackColor = TechPalette.Background,
+            Height = 54,
+            BackColor = TechPalette.Surface,
             Cursor = Cursors.SizeAll
         };
         titleBar.Paint += (_, e) =>
         {
-            using var pen = new Pen(Color.FromArgb(38, TechPalette.Cyan));
-            e.Graphics.DrawLine(pen, 22, titleBar.Height - 1, titleBar.Width - 22, titleBar.Height - 1);
+            using var divider = new Pen(TechPalette.BorderSoft);
+            e.Graphics.DrawLine(divider, 0, titleBar.Height - 1, titleBar.Width, titleBar.Height - 1);
+        };
+
+        var brandMark = new Panel
+        {
+            Size = new Size(26, 26),
+            Location = new Point(20, 14),
+            BackColor = TechPalette.Surface,
+            Cursor = Cursors.SizeAll
+        };
+        brandMark.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.Clear(TechPalette.Surface);
+            using var plate = TechDraw.RoundedRect(new RectangleF(0.5f, 0.5f, 24.5f, 24.5f), 8f);
+            using var fill = new SolidBrush(TechPalette.Mint);
+            e.Graphics.FillPath(fill, plate);
+            using var shield = new Pen(TechPalette.AccentInk, 1.5f);
+            TechDraw.DrawShield(e.Graphics, shield, new RectangleF(7f, 5.5f, 12f, 14.5f));
         };
 
         var brand = new Label
         {
-            Text = "◈ BANDKEY",
+            Text = "BandKey",
             AutoSize = true,
-            Font = TechPalette.Caption,
-            ForeColor = TechPalette.Cyan,
+            Font = TechPalette.Body,
+            ForeColor = TechPalette.Text,
             BackColor = Color.Transparent,
-            Location = new Point(26, 11)
+            Location = new Point(54, 15)
         };
         var titleLabel = new Label
         {
             Text = title,
             AutoSize = true,
-            Font = TechPalette.Title,
-            ForeColor = TechPalette.Text,
+            Font = TechPalette.BodySmall,
+            ForeColor = TechPalette.Muted,
             BackColor = Color.Transparent,
-            Location = new Point(24, 29)
+            Location = new Point(
+                54 + TextRenderer.MeasureText(brand.Text, brand.Font).Width + 10,
+                17)
         };
 
         var closeHost = new Panel
@@ -215,7 +308,7 @@ internal class TechForm : Form
             Text = "✕",
             AutoSize = false,
             Size = new Size(32, 30),
-            Location = new Point(10, 15),
+            Location = new Point(10, 12),
             TextAlign = ContentAlignment.MiddleCenter,
             Font = new Font("Segoe UI", 10f),
             ForeColor = TechPalette.Muted,
@@ -238,18 +331,20 @@ internal class TechForm : Form
             SendMessage(Handle, WmNcLButtonDown, (IntPtr)HtCaption, IntPtr.Zero);
         };
         titleBar.MouseDown += beginDrag;
+        brandMark.MouseDown += beginDrag;
         brand.MouseDown += beginDrag;
         titleLabel.MouseDown += beginDrag;
 
         Body = new Panel
         {
             Dock = DockStyle.Fill,
-            BackColor = TechPalette.Background,
+            BackColor = TechPalette.Surface,
             Padding = new Padding(26, 6, 26, 22)
         };
 
         Controls.Add(Body);
         Controls.Add(titleBar);
+        titleBar.Controls.Add(brandMark);
         titleBar.Controls.Add(brand);
         titleBar.Controls.Add(titleLabel);
         titleBar.Controls.Add(closeHost);
@@ -270,7 +365,9 @@ internal class TechForm : Form
         base.OnHandleCreated(e);
         try
         {
-            var dark = 1;
+            var surface = TechPalette.Surface;
+            var luminance = 0.299 * surface.R + 0.587 * surface.G + 0.114 * surface.B;
+            var dark = luminance < 128 ? 1 : 0;
             DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
             var rounded = 2;
             DwmSetWindowAttribute(Handle, 33, ref rounded, sizeof(int));
@@ -345,16 +442,12 @@ internal class TechForm : Form
     {
         base.OnPaint(e);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        TechDraw.FillBackdrop(e.Graphics, this);
 
         var borderRect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using var path = TechDraw.RoundedRect(borderRect, 12f);
-        using var border = new Pen(Color.FromArgb(85, TechPalette.Cyan));
+        using var path = TechDraw.RoundedRect(borderRect, 14f);
+        using var border = new Pen(TechPalette.BorderSoft);
         e.Graphics.DrawPath(border, path);
-
-        using var cyan = new Pen(Color.FromArgb(210, TechPalette.Cyan), 2f);
-        e.Graphics.DrawLine(cyan, Width - 88, 1, Width - 2, 1);
-        using var violet = new Pen(Color.FromArgb(150, TechPalette.Violet), 2f);
-        e.Graphics.DrawLine(violet, Width - 146, 1, Width - 92, 1);
     }
 }
 
@@ -455,23 +548,18 @@ internal sealed class TechField : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        TechDraw.FillBackdrop(e.Graphics, this);
         var rect = new RectangleF(1, 1, Width - 2.5f, Height - 2.5f);
-        using var path = TechDraw.RoundedRect(rect, 10f);
+        using var path = TechDraw.RoundedRect(rect, 12f);
         using var fill = new SolidBrush(TechPalette.Field);
         e.Graphics.FillPath(fill, path);
         using var border = new Pen(
             TechDraw.Blend(
-                TechDraw.Alpha(TechPalette.Border, 80),
+                TechPalette.BorderSoft,
                 TechDraw.Alpha(TechPalette.Mint, 220),
                 _focusAmount),
-            1f + 0.4f * _focusAmount);
+            1f);
         e.Graphics.DrawPath(border, path);
-
-        if (_focusAmount > 0.02f)
-        {
-            using var glow = new Pen(TechDraw.Alpha(TechPalette.Mint, (int)(18 * _focusAmount)), 4f);
-            e.Graphics.DrawPath(glow, path);
-        }
     }
 }
 
@@ -589,36 +677,31 @@ internal sealed class TechButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var scale = 1f - _pressAmount * 0.022f;
+        TechDraw.FillBackdrop(e.Graphics, this);
+        var scale = 1f - _pressAmount * 0.02f;
         e.Graphics.TranslateTransform(Width / 2f, Height / 2f);
         e.Graphics.ScaleTransform(scale, scale);
         e.Graphics.TranslateTransform(-Width / 2f, -Height / 2f);
 
         var rect = new RectangleF(1, 1, Width - 2.5f, Height - 2.5f);
-        using var path = TechDraw.RoundedRect(rect, 10f);
-        var accent = Accent ?? TechPalette.Cyan;
+        using var path = TechDraw.RoundedRect(rect, 12f);
+        var accent = Accent ?? TechPalette.Mint;
         Color textColor;
 
         if (Primary && Enabled)
         {
-            var top = TechDraw.Blend(TechPalette.Mint, TechPalette.MintDeep, _hoverAmount * 0.28f);
-            var bottom = TechDraw.Blend(TechPalette.MintDeep, TechPalette.Mint, _pressAmount * 0.18f);
-            using var fill = new LinearGradientBrush(rect, top, bottom, LinearGradientMode.Horizontal);
+            var fillColor = TechDraw.Blend(
+                TechPalette.Mint,
+                TechPalette.MintDeep,
+                _hoverAmount * 0.2f + _pressAmount * 0.18f);
+            using var fill = new SolidBrush(fillColor);
             e.Graphics.FillPath(fill, path);
-            if (_hoverAmount > 0.02f)
-            {
-                using var glow = new Pen(
-                    Color.FromArgb((int)(95 * _hoverAmount), Color.White),
-                    1.1f);
-                e.Graphics.DrawPath(glow, path);
-            }
-
-            textColor = TechPalette.Background;
+            textColor = TechPalette.AccentInk;
         }
         else
         {
             var fillColor = TechDraw.Blend(
-                TechPalette.Surface,
+                TechPalette.Field,
                 TechPalette.SurfaceAlt,
                 Enabled ? _hoverAmount : 0f);
             using var fill = new SolidBrush(fillColor);
@@ -626,11 +709,10 @@ internal sealed class TechButton : Button
             using var border = new Pen(
                 Enabled
                     ? TechDraw.Blend(
-                        TechDraw.Alpha(accent, 90),
-                        TechDraw.Alpha(accent, 175),
+                        TechPalette.BorderSoft,
+                        TechDraw.Alpha(accent, 150),
                         _hoverAmount)
-                    : TechPalette.BorderSoft,
-                1f + 0.2f * _hoverAmount);
+                    : TechPalette.BorderSoft);
             e.Graphics.DrawPath(border, path);
             textColor = Enabled
                 ? (Accent.HasValue
@@ -711,11 +793,12 @@ internal sealed class TechProgress : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        TechDraw.FillBackdrop(e.Graphics, this);
         var track = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using (var path = TechDraw.RoundedRect(track, Height / 2f))
-        using (var fill = new SolidBrush(Color.FromArgb(30, TechPalette.Cyan)))
+        using (var trackFill = new SolidBrush(TechPalette.SurfaceAlt))
         {
-            e.Graphics.FillPath(fill, path);
+            e.Graphics.FillPath(trackFill, path);
         }
 
         if (_display <= 0f || Width <= 2)
@@ -726,12 +809,8 @@ internal sealed class TechProgress : Control
         var width = Math.Max(Height, (Width - 1f) * _display);
         var bar = new RectangleF(0.5f, 0.5f, width, Height - 1.5f);
         using var barPath = TechDraw.RoundedRect(bar, Height / 2f);
-        using var gradient = new LinearGradientBrush(
-            new RectangleF(0, 0, Math.Max(1, Width), Height),
-            TechPalette.CyanDeep,
-            TechPalette.VioletBright,
-            LinearGradientMode.Horizontal);
-        e.Graphics.FillPath(gradient, barPath);
+        using var fill = new SolidBrush(TechPalette.Mint);
+        e.Graphics.FillPath(fill, barPath);
     }
 }
 
@@ -766,7 +845,7 @@ internal sealed class TechNote : Panel
             ControlStyles.OptimizedDoubleBuffer |
             ControlStyles.ResizeRedraw,
             true);
-        BackColor = TechPalette.Background;
+        BackColor = TechPalette.Surface;
         Padding = new Padding(18, 10, 14, 10);
 
         _label = new Label
@@ -785,12 +864,11 @@ internal sealed class TechNote : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        TechDraw.FillBackdrop(e.Graphics, this);
         var rect = new RectangleF(1, 1, Width - 2.5f, Height - 2.5f);
-        using var path = TechDraw.RoundedRect(rect, 10f);
-        using var fill = new SolidBrush(Color.FromArgb(16, _tone));
+        using var path = TechDraw.RoundedRect(rect, 12f);
+        using var fill = new SolidBrush(TechDraw.Blend(TechPalette.SurfaceAlt, _tone, 0.09f));
         e.Graphics.FillPath(fill, path);
-        using var border = new Pen(Color.FromArgb(70, _tone));
-        e.Graphics.DrawPath(border, path);
         using var bar = new SolidBrush(_tone);
         e.Graphics.FillRectangle(bar, 7, 12, 3, Height - 24);
     }
@@ -829,11 +907,9 @@ internal sealed class TechMenuRenderer : ToolStripProfessionalRenderer
         }
 
         var rect = new RectangleF(3, 1, e.Item.Width - 6, e.Item.Height - 2);
-        using var path = TechDraw.RoundedRect(rect, 7f);
-        using var fill = new SolidBrush(Color.FromArgb(28, TechPalette.Cyan));
+        using var path = TechDraw.RoundedRect(rect, 8f);
+        using var fill = new SolidBrush(TechPalette.AccentSoft);
         e.Graphics.FillPath(fill, path);
-        using var border = new Pen(Color.FromArgb(85, TechPalette.Cyan));
-        e.Graphics.DrawPath(border, path);
     }
 
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
@@ -844,7 +920,7 @@ internal sealed class TechMenuRenderer : ToolStripProfessionalRenderer
         }
         else if (e.Item.Selected)
         {
-            e.TextColor = TechPalette.Cyan;
+            e.TextColor = TechPalette.Mint;
         }
         else if (e.Item.ForeColor != Color.Empty &&
                  e.Item.ForeColor != SystemColors.ControlText &&
@@ -875,7 +951,7 @@ internal sealed class TechMenuColorTable : ProfessionalColorTable
     public override Color ImageMarginGradientMiddle => TechPalette.Surface;
     public override Color ImageMarginGradientEnd => TechPalette.Surface;
     public override Color MenuBorder => TechPalette.Border;
-    public override Color MenuItemBorder => TechPalette.Cyan;
+    public override Color MenuItemBorder => TechPalette.Mint;
     public override Color MenuItemSelected => TechPalette.SurfaceAlt;
     public override Color SeparatorDark => TechPalette.BorderSoft;
     public override Color SeparatorLight => TechPalette.BorderSoft;
@@ -897,21 +973,14 @@ internal static class TechIconFactory
             var bounds = new RectangleF(3, 3, 26, 26);
             using var disc = new GraphicsPath();
             disc.AddEllipse(bounds);
-            using var ringFill = new LinearGradientBrush(
-                bounds,
-                TechPalette.Cyan,
-                TechPalette.Violet,
-                45f);
-            graphics.FillPath(ringFill, disc);
+            using var fill = new SolidBrush(TechPalette.Mint);
+            graphics.FillPath(fill, disc);
 
-            using var inner = new SolidBrush(TechPalette.Background);
-            graphics.FillEllipse(inner, 8, 8, 16, 16);
-            using var ring = new Pen(TechPalette.Cyan, 1.5f);
-            graphics.DrawEllipse(ring, 8, 8, 16, 16);
-
-            using var key = new SolidBrush(TechPalette.Cyan);
-            graphics.FillEllipse(key, 13, 11, 6, 6);
-            graphics.FillRectangle(key, 15, 16, 2, 6);
+            using var shield = new Pen(TechPalette.AccentInk, 1.9f)
+            {
+                LineJoin = LineJoin.Round
+            };
+            TechDraw.DrawShield(graphics, shield, new RectangleF(11f, 8.5f, 10f, 13f), check: true);
         }
 
         var iconHandle = bitmap.GetHicon();

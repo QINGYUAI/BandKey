@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,22 +78,116 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.min
 import kotlinx.coroutines.delay
 
+enum class BkTheme(val preferenceKey: String, val title: String, val lightSystemBars: Boolean) {
+    DAWN("dawn", "晨雾·清晰", true),
+    NIGHT("night", "夜航·克制", false),
+    BLUEPRINT("blueprint", "蓝图·精密", false);
+
+    companion object {
+        fun fromPreference(value: String?): BkTheme =
+            values().firstOrNull { it.preferenceKey == value } ?: NIGHT
+    }
+}
+
+private data class BkPalette(
+    val background: Color,
+    val background2: Color,
+    val surface: Color,
+    val surface2: Color,
+    val field: Color,
+    val text: Color,
+    val muted: Color,
+    val dim: Color,
+    val mint: Color,
+    val mintDeep: Color,
+    val iris: Color,
+    val amber: Color,
+    val coral: Color,
+    val line: Color,
+    val lineStrong: Color,
+    val accentInk: Color,
+    val errorInk: Color,
+    val accentSoft: Color,
+    val good: Color
+)
+
 object Bk {
-    val Background = Color(0xFF05070B)
-    val Background2 = Color(0xFF080C12)
-    val Surface = Color(0xFF0D131C)
-    val Surface2 = Color(0xFF111A26)
-    val Field = Color(0xFF080D15)
-    val Text = Color(0xFFEDF6FA)
-    val Muted = Color(0xFF8A9BAE)
-    val Dim = Color(0xFF5A6B7E)
-    val Mint = Color(0xFF63F2CF)
-    val MintDeep = Color(0xFF2ED3B0)
-    val Iris = Color(0xFF8C7BFF)
-    val Amber = Color(0xFFFFB86B)
-    val Coral = Color(0xFFFF6B81)
-    val Line = Color(0x14FFFFFF)
-    val LineStrong = Color(0x21FFFFFF)
+    var theme by mutableStateOf(BkTheme.NIGHT)
+        private set
+
+    fun selectTheme(value: BkTheme) {
+        theme = value
+    }
+
+    private val dawnPalette = BkPalette(
+        background = Color(0xFFE8EFEB), background2 = Color(0xFFF3F7F4),
+        surface = Color(0xFFFBFCFA), surface2 = Color(0xFFEFF4F0),
+        field = Color(0xFFF4F7F4), text = Color(0xFF17241E),
+        muted = Color(0xFF64766D), dim = Color(0xFF84938B),
+        mint = Color(0xFF18745A), mintDeep = Color(0xFF145B48),
+        iris = Color(0xFF6558B7), amber = Color(0xFFA35E27),
+        coral = Color(0xFFB5475B), line = Color(0xFFD8E2DB),
+        lineStrong = Color(0xFFCAD8D0), accentInk = Color.White,
+        errorInk = Color.White, accentSoft = Color(0xFFE3F2E9),
+        good = Color(0xFF287759)
+    )
+    private val nightPalette = BkPalette(
+        background = Color(0xFF0C1317), background2 = Color(0xFF10191D),
+        surface = Color(0xFF121D21), surface2 = Color(0xFF19272B),
+        field = Color(0xFF10191D), text = Color(0xFFEAF3EF),
+        muted = Color(0xFF92A6A1), dim = Color(0xFF6F817C),
+        mint = Color(0xFF62DDBD), mintDeep = Color(0xFF41B99A),
+        iris = Color(0xFF8C7BFF), amber = Color(0xFFF2B978),
+        coral = Color(0xFFFF6B81), line = Color(0xFF2A3B3E),
+        lineStrong = Color(0xFF3A4D50), accentInk = Color(0xFF08241D),
+        errorInk = Color(0xFF0C1317), accentSoft = Color(0xFF1B3934),
+        good = Color(0xFF71E1BE)
+    )
+    private val blueprintPalette = BkPalette(
+        background = Color(0xFF111A2B), background2 = Color(0xFF152138),
+        surface = Color(0xFF19263D), surface2 = Color(0xFF22334F),
+        field = Color(0xFF17243A), text = Color(0xFFF0F3FA),
+        muted = Color(0xFFA0B1CF), dim = Color(0xFF768AAE),
+        mint = Color(0xFFA5BDFF), mintDeep = Color(0xFF829EEC),
+        iris = Color(0xFFB4A6FF), amber = Color(0xFFF1C47E),
+        coral = Color(0xFFFF8EA6), line = Color(0xFF364865),
+        lineStrong = Color(0xFF465A7A), accentInk = Color(0xFF13264C),
+        errorInk = Color(0xFF311523), accentSoft = Color(0xFF293B5E),
+        good = Color(0xFFA5BDFF)
+    )
+
+    private val palette: BkPalette
+        get() = when (theme) {
+            BkTheme.DAWN -> dawnPalette
+            BkTheme.NIGHT -> nightPalette
+            BkTheme.BLUEPRINT -> blueprintPalette
+        }
+
+    val Background get() = palette.background
+    val Background2 get() = palette.background2
+    val Surface get() = palette.surface
+    val Surface2 get() = palette.surface2
+    val Field get() = palette.field
+    val Text get() = palette.text
+    val Muted get() = palette.muted
+    val Dim get() = palette.dim
+    val Mint get() = palette.mint
+    val MintDeep get() = palette.mintDeep
+    val Iris get() = palette.iris
+    val Amber get() = palette.amber
+    val Coral get() = palette.coral
+    val Line get() = palette.line
+    val LineStrong get() = palette.lineStrong
+    val AccentInk get() = palette.accentInk
+    val ErrorInk get() = palette.errorInk
+    val AccentSoft get() = palette.accentSoft
+    val Good get() = palette.good
+
+    /** 状态色在卡片上的柔和底色；强调绿/蓝时使用主题专属底色。 */
+    fun soft(tone: Color): Color = when (tone) {
+        Mint, Good -> AccentSoft
+        else -> tone.copy(alpha = if (theme == BkTheme.DAWN) 0.1f else 0.13f)
+    }
 }
 
 enum class MainTab(val label: String) {
@@ -104,6 +199,7 @@ enum class MainTab(val label: String) {
 enum class BkGlyph {
     LOCK,
     PHONE,
+    DESKTOP,
     SETTINGS,
     SHIELD,
     CHECK,
@@ -133,22 +229,35 @@ enum class NfcDialState {
 }
 
 @Composable
-fun BandKeyTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
+fun BandKeyTheme(theme: BkTheme, content: @Composable () -> Unit) {
+    val colorScheme = if (theme == BkTheme.DAWN) {
+        lightColorScheme(
             primary = Bk.Mint,
-            onPrimary = Bk.Background,
+            onPrimary = Bk.AccentInk,
             secondary = Bk.Iris,
-            onSecondary = Bk.Text,
+            onSecondary = Color.White,
             background = Bk.Background,
             onBackground = Bk.Text,
             surface = Bk.Surface,
             onSurface = Bk.Text,
             error = Bk.Coral,
-            onError = Bk.Background
-        ),
-        content = content
-    )
+            onError = Bk.ErrorInk
+        )
+    } else {
+        darkColorScheme(
+            primary = Bk.Mint,
+            onPrimary = Bk.AccentInk,
+            secondary = Bk.Iris,
+            onSecondary = if (theme == BkTheme.BLUEPRINT) Bk.AccentInk else Bk.Text,
+            background = Bk.Background,
+            onBackground = Bk.Text,
+            surface = Bk.Surface,
+            onSurface = Bk.Text,
+            error = Bk.Coral,
+            onError = Bk.ErrorInk
+        )
+    }
+    MaterialTheme(colorScheme = colorScheme, content = content)
 }
 
 @Composable
@@ -159,32 +268,8 @@ fun BkBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Bk.Background, Bk.Background2, Bk.Background)
-                )
-            )
+            .background(Bk.Surface)
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Bk.Mint.copy(alpha = 0.075f), Color.Transparent),
-                    center = Offset(size.width * 0.82f, size.height * 0.12f),
-                    radius = size.minDimension * 0.65f
-                ),
-                radius = size.minDimension * 0.65f,
-                center = Offset(size.width * 0.82f, size.height * 0.12f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Bk.Iris.copy(alpha = 0.055f), Color.Transparent),
-                    center = Offset(size.width * 0.08f, size.height * 0.75f),
-                    radius = size.minDimension * 0.72f
-                ),
-                radius = size.minDimension * 0.72f,
-                center = Offset(size.width * 0.08f, size.height * 0.75f)
-            )
-        }
         content()
     }
 }
@@ -193,17 +278,13 @@ fun BkBackground(
 fun TechCard(
     modifier: Modifier = Modifier,
     padding: Dp = 16.dp,
-    shape: RoundedCornerShape = RoundedCornerShape(20.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(18.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(
         modifier = modifier
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Bk.Surface2.copy(alpha = 0.88f), Bk.Surface.copy(alpha = 0.96f))
-                )
-            )
+            .background(Bk.Surface2)
             .border(1.dp, Bk.Line, shape)
             .padding(padding),
         content = content
@@ -213,7 +294,7 @@ fun TechCard(
 @Composable
 fun StatusPill(
     text: String,
-    tone: Color = Bk.Mint,
+    tone: Color = Bk.Good,
     modifier: Modifier = Modifier,
     pulsing: Boolean = false
 ) {
@@ -233,11 +314,10 @@ fun StatusPill(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(tone.copy(alpha = 0.08f))
-            .border(1.dp, tone.copy(alpha = 0.24f), RoundedCornerShape(50))
-            .padding(horizontal = 11.dp, vertical = 6.dp),
+            .background(Bk.soft(tone))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(
             modifier = Modifier
@@ -250,7 +330,7 @@ fun StatusPill(
             color = tone,
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 1.1.sp
+            maxLines = 1
         )
     }
 }
@@ -265,7 +345,7 @@ fun SegmentedControl(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(Bk.Field.copy(alpha = 0.9f))
+            .background(Bk.Field)
             .border(1.dp, Bk.Line, RoundedCornerShape(14.dp))
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -273,12 +353,12 @@ fun SegmentedControl(
         options.forEachIndexed { index, label ->
             val selected = index == selectedIndex
             val background by animateColorAsState(
-                targetValue = if (selected) Bk.Mint.copy(alpha = 0.12f) else Color.Transparent,
+                targetValue = if (selected) Bk.Surface else Color.Transparent,
                 animationSpec = tween(180),
                 label = "segment-bg"
             )
             val content by animateColorAsState(
-                targetValue = if (selected) Bk.Mint else Bk.Muted,
+                targetValue = if (selected) Bk.Text else Bk.Muted,
                 animationSpec = tween(180),
                 label = "segment-text"
             )
@@ -289,18 +369,19 @@ fun SegmentedControl(
                     .background(background)
                     .border(
                         1.dp,
-                        if (selected) Bk.Mint.copy(alpha = 0.28f) else Color.Transparent,
+                        if (selected) Bk.Line else Color.Transparent,
                         RoundedCornerShape(10.dp)
                     )
                     .clickable { onSelect(index) }
-                    .padding(vertical = 10.dp),
+                    .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
                     color = content,
                     fontSize = 12.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1
                 )
             }
         }
@@ -522,33 +603,13 @@ fun NfcTapDial(
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val diameter = size.minDimension
-            repeat(48) { index ->
-                val angle = Math.toRadians((index * 7.5) - 90.0)
-                val major = index % 4 == 0
-                val inner = diameter * if (major) 0.43f else 0.447f
-                val outer = diameter * 0.462f
-                drawLine(
-                    color = Color.White.copy(alpha = if (major) 0.15f else 0.055f),
-                    start = Offset(
-                        center.x + kotlin.math.cos(angle).toFloat() * inner,
-                        center.y + kotlin.math.sin(angle).toFloat() * inner
-                    ),
-                    end = Offset(
-                        center.x + kotlin.math.cos(angle).toFloat() * outer,
-                        center.y + kotlin.math.sin(angle).toFloat() * outer
-                    ),
-                    strokeWidth = if (major) 1.25.dp.toPx() else 0.7.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-
             drawCircle(
-                color = tone.copy(alpha = 0.055f),
-                radius = diameter * 0.34f
+                color = tone.copy(alpha = if (state == NfcDialState.UNAVAILABLE) 0.04f else 0.09f),
+                radius = diameter * 0.36f
             )
             drawCircle(
-                color = tone.copy(alpha = 0.15f),
-                radius = diameter * 0.34f,
+                color = tone.copy(alpha = 0.22f),
+                radius = diameter * 0.36f,
                 style = Stroke(width = 1.dp.toPx())
             )
 
@@ -556,9 +617,9 @@ fun NfcTapDial(
                 repeat(3) { index ->
                     val phase = (pulse + index / 3f) % 1f
                     drawCircle(
-                        color = tone.copy(alpha = (1f - phase) * 0.18f),
-                        radius = diameter * (0.21f + phase * 0.24f),
-                        style = Stroke(width = 1.1.dp.toPx())
+                        color = tone.copy(alpha = (1f - phase) * 0.16f),
+                        radius = diameter * (0.28f + phase * 0.2f),
+                        style = Stroke(width = 1.dp.toPx())
                     )
                 }
             }
@@ -574,64 +635,55 @@ fun NfcTapDial(
                         center.y - diameter * 0.355f
                     ),
                     size = Size(diameter * 0.71f, diameter * 0.71f),
-                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
 
-            val cardWidth = diameter * 0.34f
-            val cardHeight = diameter * 0.205f
-            rotate(degrees = -8f, pivot = center) {
-                val left = center.x - cardWidth / 2f
-                val top = center.y - cardHeight / 2f - diameter * 0.018f
-                val cardTopLeft = Offset(left, top)
-                val cardSize = Size(cardWidth, cardHeight)
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            tone.copy(alpha = if (state == NfcDialState.UNBOUND) 0.035f else 0.16f),
-                            Bk.Surface.copy(alpha = 0.98f)
-                        ),
-                        start = cardTopLeft,
-                        end = Offset(left + cardWidth, top + cardHeight)
-                    ),
-                    topLeft = cardTopLeft,
-                    size = cardSize,
-                    cornerRadius = CornerRadius(diameter * 0.035f)
-                )
-                drawRoundRect(
-                    color = tone.copy(alpha = if (state == NfcDialState.UNAVAILABLE) 0.12f else 0.34f),
-                    topLeft = cardTopLeft,
-                    size = cardSize,
-                    cornerRadius = CornerRadius(diameter * 0.035f),
-                    style = Stroke(width = 1.dp.toPx())
-                )
-                drawRoundRect(
-                    color = tone.copy(alpha = if (state == NfcDialState.UNAVAILABLE) 0.10f else 0.72f),
-                    topLeft = Offset(left + cardWidth * 0.13f, top + cardHeight * 0.22f),
-                    size = Size(cardWidth * 0.22f, cardHeight * 0.27f),
-                    cornerRadius = CornerRadius(diameter * 0.008f)
-                )
-                drawLine(
-                    color = tone.copy(alpha = 0.32f),
-                    start = Offset(left + cardWidth * 0.13f, top + cardHeight * 0.68f),
-                    end = Offset(left + cardWidth * 0.42f, top + cardHeight * 0.68f),
-                    strokeWidth = 1.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
+            val cardWidth = diameter * 0.3f
+            val cardHeight = diameter * 0.19f
+            val left = center.x - cardWidth / 2f - diameter * 0.035f
+            val top = center.y - cardHeight / 2f
+            val cardTopLeft = Offset(left, top)
+            val cardSize = Size(cardWidth, cardHeight)
+            drawRoundRect(
+                color = Bk.Surface,
+                topLeft = cardTopLeft,
+                size = cardSize,
+                cornerRadius = CornerRadius(diameter * 0.032f)
+            )
+            drawRoundRect(
+                color = tone.copy(alpha = if (state == NfcDialState.UNAVAILABLE) 0.16f else 0.5f),
+                topLeft = cardTopLeft,
+                size = cardSize,
+                cornerRadius = CornerRadius(diameter * 0.032f),
+                style = Stroke(width = 1.1.dp.toPx())
+            )
+            drawRoundRect(
+                color = tone.copy(alpha = if (state == NfcDialState.UNAVAILABLE) 0.12f else 0.72f),
+                topLeft = Offset(left + cardWidth * 0.12f, top + cardHeight * 0.24f),
+                size = Size(cardWidth * 0.2f, cardHeight * 0.26f),
+                cornerRadius = CornerRadius(diameter * 0.006f)
+            )
+            drawLine(
+                color = tone.copy(alpha = 0.34f),
+                start = Offset(left + cardWidth * 0.12f, top + cardHeight * 0.66f),
+                end = Offset(left + cardWidth * 0.4f, top + cardHeight * 0.66f),
+                strokeWidth = 1.dp.toPx(),
+                cap = StrokeCap.Round
+            )
 
-            val waveLeft = center.x + diameter * 0.15f
+            val waveCenter = Offset(left + cardWidth + diameter * 0.012f, center.y)
             repeat(3) { index ->
-                val spread = diameter * (0.065f + index * 0.034f)
+                val spread = diameter * (0.035f + index * 0.026f)
                 drawArc(
-                    color = tone.copy(alpha = 0.78f - index * 0.16f),
-                    startAngle = -54f,
-                    sweepAngle = 108f,
+                    color = tone.copy(alpha = 0.7f - index * 0.16f),
+                    startAngle = -52f,
+                    sweepAngle = 104f,
                     useCenter = false,
-                    topLeft = Offset(waveLeft, center.y - spread),
+                    topLeft = Offset(waveCenter.x, waveCenter.y - spread),
                     size = Size(spread * 2f, spread * 2f),
                     style = Stroke(
-                        width = (1.5f - index * 0.25f).dp.toPx(),
+                        width = (1.3f - index * 0.2f).dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 )
@@ -640,16 +692,16 @@ fun NfcTapDial(
             if (state == NfcDialState.UNBOUND) {
                 drawLine(
                     color = tone.copy(alpha = 0.75f),
-                    start = Offset(center.x, center.y - diameter * 0.055f),
-                    end = Offset(center.x, center.y + diameter * 0.055f),
-                    strokeWidth = 1.6.dp.toPx(),
+                    start = Offset(center.x, center.y - diameter * 0.045f),
+                    end = Offset(center.x, center.y + diameter * 0.045f),
+                    strokeWidth = 1.5.dp.toPx(),
                     cap = StrokeCap.Round
                 )
                 drawLine(
                     color = tone.copy(alpha = 0.75f),
-                    start = Offset(center.x - diameter * 0.055f, center.y),
-                    end = Offset(center.x + diameter * 0.055f, center.y),
-                    strokeWidth = 1.6.dp.toPx(),
+                    start = Offset(center.x - diameter * 0.045f, center.y),
+                    end = Offset(center.x + diameter * 0.045f, center.y),
+                    strokeWidth = 1.5.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             }
@@ -696,9 +748,8 @@ fun NfcTapDial(
             Text(
                 text = statusLabel,
                 color = tone,
-                fontSize = 8.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.2.sp
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
             )
         }
     }
@@ -707,9 +758,10 @@ fun NfcTapDial(
 data class RailItem(
     val label: String,
     val value: String,
-    val meta: String,
+    val meta: String = "",
     val tone: Color,
-    val pulsing: Boolean = false
+    val pulsing: Boolean = false,
+    val glyph: BkGlyph? = null
 )
 
 @Composable
@@ -718,70 +770,77 @@ fun StatusRail(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Bk.Surface2)
+            .border(1.dp, Bk.Line, RoundedCornerShape(18.dp))
     ) {
-        items.forEach { item ->
+        items.forEachIndexed { index, item ->
+            val motion = motionAllowed()
+            val transition = rememberInfiniteTransition(label = "rail-${item.label}")
+            val pulse by transition.animateFloat(
+                initialValue = 0.45f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(900, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "rail-dot"
+            )
+            val tint = if (item.pulsing && motion) item.tone.copy(alpha = pulse) else item.tone
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(item.tone.copy(alpha = 0.08f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (item.pulsing) {
-                        val motion = motionAllowed()
-                        val transition = rememberInfiniteTransition(label = "rail-${item.label}")
-                        val alpha by transition.animateFloat(
-                            initialValue = 0.3f,
-                            targetValue = 1f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(850, easing = FastOutSlowInEasing),
-                                repeatMode = RepeatMode.Reverse
-                            ),
-                            label = "rail-dot"
-                        )
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(item.tone.copy(alpha = if (motion) alpha else 1f))
-                        )
-                    } else {
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(item.tone)
+                if (item.glyph != null) {
+                    BkIcon(
+                        glyph = item.glyph,
+                        tint = tint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Box(
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(tint)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.label,
+                        color = Bk.Muted,
+                        fontSize = 11.sp
+                    )
+                    if (item.meta.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = item.meta,
+                            color = Bk.Dim,
+                            fontSize = 9.sp
                         )
                     }
                 }
-                Spacer(Modifier.width(9.dp))
                 Text(
-                    text = item.label,
-                    color = Bk.Muted,
+                    text = item.value,
+                    color = item.tone,
                     fontSize = 12.sp,
-                    modifier = Modifier.weight(1f)
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.End
                 )
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = item.value,
-                        color = item.tone,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.End
-                    )
-                    Text(
-                        text = item.meta,
-                        color = Bk.Dim,
-                        fontSize = 9.sp,
-                        textAlign = TextAlign.End
-                    )
-                }
+            }
+            if (index < items.lastIndex) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .height(1.dp)
+                        .background(Bk.Line)
+                )
             }
         }
     }
@@ -816,28 +875,17 @@ fun PrimaryAction(
         ),
         label = "action-rotation"
     )
-    val brush = if (enabled || busy) {
-        Brush.horizontalGradient(
-            listOf(tone, tone.copy(red = (tone.red * 0.8f).coerceAtLeast(0f), alpha = 0.96f))
-        )
-    } else {
-        Brush.horizontalGradient(listOf(Bk.Surface2, Bk.Surface))
-    }
+    val fill = if (enabled || busy) tone else Bk.Surface2
 
     Box(
         modifier = modifier
-            .heightIn(min = 58.dp)
+            .heightIn(min = 56.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .clip(RoundedCornerShape(16.dp))
-            .background(brush)
-            .border(
-                1.dp,
-                if (enabled || busy) Color.White.copy(alpha = 0.2f) else Bk.Line,
-                RoundedCornerShape(16.dp)
-            )
+            .background(fill)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -854,14 +902,14 @@ fun PrimaryAction(
             if (busy) {
                 Canvas(Modifier.size(18.dp)) {
                     drawArc(
-                        color = Bk.Background.copy(alpha = 0.28f),
+                        color = Bk.AccentInk.copy(alpha = 0.28f),
                         startAngle = 0f,
                         sweepAngle = 360f,
                         useCenter = false,
                         style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
                     )
                     drawArc(
-                        color = Bk.Background.copy(alpha = 0.78f),
+                        color = Bk.AccentInk.copy(alpha = 0.78f),
                         startAngle = if (motion) rotation else -90f,
                         sweepAngle = 110f,
                         useCenter = false,
@@ -871,29 +919,27 @@ fun PrimaryAction(
             } else if (glyph != null) {
                 BkIcon(
                     glyph = glyph,
-                    tint = if (enabled) Bk.Background.copy(alpha = 0.86f) else Bk.Dim,
+                    tint = if (enabled) Bk.AccentInk.copy(alpha = 0.86f) else Bk.Dim,
                     modifier = Modifier.size(18.dp)
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = text,
-                    color = if (enabled || busy) Bk.Background else Bk.Dim,
-                    fontSize = 14.sp,
+                    color = if (enabled || busy) Bk.AccentInk else Bk.Dim,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.3.sp,
                     maxLines = 1
                 )
                 if (secondaryText != null) {
                     Text(
                         text = secondaryText,
                         color = if (enabled || busy) {
-                            Bk.Background.copy(alpha = 0.56f)
+                            Bk.AccentInk.copy(alpha = 0.62f)
                         } else {
                             Bk.Dim.copy(alpha = 0.72f)
                         },
-                        fontSize = 9.sp,
-                        letterSpacing = 0.4.sp,
+                        fontSize = 10.sp,
                         maxLines = 1
                     )
                 }
@@ -915,7 +961,7 @@ fun SecondaryAction(
         modifier = modifier
             .heightIn(min = 46.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Bk.Surface.copy(alpha = 0.6f))
+            .background(Bk.Surface)
             .border(1.dp, Bk.Line, RoundedCornerShape(14.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -952,7 +998,7 @@ fun IconAction(
         modifier = modifier
             .size(40.dp)
             .clip(CircleShape)
-            .background(Bk.Surface.copy(alpha = 0.72f))
+            .background(Bk.Surface)
             .border(1.dp, Bk.Line, CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -973,16 +1019,15 @@ fun BottomNav(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(Bk.Surface.copy(alpha = 0.96f))
-            .border(1.dp, Bk.Line, RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(Bk.Surface2)
             .padding(5.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         MainTab.entries.forEach { tab ->
             val active = tab == selected
             val background by animateColorAsState(
-                targetValue = if (active) Bk.Mint.copy(alpha = 0.1f) else Color.Transparent,
+                targetValue = if (active) Bk.AccentSoft else Color.Transparent,
                 animationSpec = tween(180),
                 label = "nav-bg"
             )
@@ -994,17 +1039,12 @@ fun BottomNav(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(17.dp))
+                    .clip(RoundedCornerShape(15.dp))
                     .background(background)
-                    .border(
-                        1.dp,
-                        if (active) Bk.Mint.copy(alpha = 0.22f) else Color.Transparent,
-                        RoundedCornerShape(17.dp)
-                    )
                     .clickable { onSelect(tab) }
                     .padding(vertical = 9.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 BkIcon(
                     glyph = when (tab) {
@@ -1056,24 +1096,22 @@ fun TechTextField(
                 text = label,
                 color = Bk.Muted,
                 fontSize = 10.sp,
-                letterSpacing = 0.8.sp,
                 modifier = Modifier.weight(1f)
             )
             if (trailingText != null) {
                 Text(
                     text = trailingText,
                     color = Bk.Dim,
-                    fontSize = 9.sp,
-                    letterSpacing = 0.5.sp
+                    fontSize = 9.sp
                 )
             }
         }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Bk.Field.copy(alpha = 0.96f))
-                .border(1.dp, border, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .background(Bk.Field)
+                .border(1.dp, border, RoundedCornerShape(12.dp))
                 .padding(horizontal = 14.dp, vertical = 13.dp)
         ) {
             BasicTextField(
@@ -1131,12 +1169,12 @@ fun SettingCard(
                     fontWeight = FontWeight.Bold
                 )
                 if (subtitle != null) {
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = subtitle,
                         color = Bk.Muted,
-                        fontSize = 10.sp,
-                        lineHeight = 15.sp
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp
                     )
                 }
             }
@@ -1145,7 +1183,7 @@ fun SettingCard(
                 StatusPill(text = statusText, tone = statusTone)
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
         content()
     }
 }
@@ -1350,11 +1388,7 @@ fun CountdownBar(
                 modifier = Modifier
                     .fillMaxWidth(animatedRatio)
                     .height(4.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Bk.MintDeep, tone, Bk.Iris.copy(alpha = 0.9f))
-                        )
-                    )
+                    .background(tone)
             )
         }
     }
@@ -1368,40 +1402,13 @@ fun SuccessRing(
     LaunchedEffect(Unit) {
         progress.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
     }
-    val motion = motionAllowed()
-    val transition = rememberInfiniteTransition(label = "success-breath")
-    val breath by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "success-breath-value"
-    )
 
     Canvas(modifier = modifier) {
         val diameter = size.minDimension
         val stroke = 2.dp.toPx()
-        if (motion) {
-            drawCircle(
-                color = Bk.Mint.copy(alpha = 0.025f + breath * 0.035f),
-                radius = diameter * (0.46f + breath * 0.02f)
-            )
-        }
         drawCircle(
-            color = Bk.Mint.copy(alpha = 0.08f),
-            radius = diameter * 0.39f,
-            style = Stroke(width = 1.dp.toPx())
-        )
-        drawCircle(
-            color = Bk.Mint.copy(alpha = 0.11f),
-            radius = diameter * 0.31f
-        )
-        drawCircle(
-            color = Bk.Mint.copy(alpha = 0.22f),
-            radius = diameter * 0.31f,
-            style = Stroke(width = 1.dp.toPx())
+            color = Bk.AccentSoft,
+            radius = diameter * 0.34f
         )
         drawArc(
             color = Bk.Mint,
@@ -1444,12 +1451,7 @@ fun GlyphBadge(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(size * 0.3f))
-            .background(
-                Brush.linearGradient(
-                    listOf(tone.copy(alpha = 0.17f), tone.copy(alpha = 0.045f))
-                )
-            )
-            .border(1.dp, tone.copy(alpha = 0.24f), RoundedCornerShape(size * 0.3f)),
+            .background(Bk.soft(tone)),
         contentAlignment = Alignment.Center
     ) {
         BkIcon(
@@ -1473,12 +1475,8 @@ fun DeviceRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(17.dp))
-            .background(if (active) Bk.Surface2.copy(alpha = 0.72f) else Bk.Surface.copy(alpha = 0.42f))
-            .border(
-                1.dp,
-                if (active) Bk.Mint.copy(alpha = 0.18f) else Bk.Line,
-                RoundedCornerShape(17.dp)
-            )
+            .background(if (active) Bk.Surface2 else Bk.Surface)
+            .border(1.dp, Bk.Line, RoundedCornerShape(17.dp))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(13.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1527,7 +1525,7 @@ fun StepCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(15.dp))
-            .background(Bk.Surface2.copy(alpha = 0.56f))
+            .background(Bk.Surface)
             .border(1.dp, Bk.Line, RoundedCornerShape(15.dp))
             .padding(horizontal = 13.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1536,8 +1534,7 @@ fun StepCard(
             modifier = Modifier
                 .size(27.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(Bk.Mint.copy(alpha = 0.09f))
-                .border(1.dp, Bk.Mint.copy(alpha = 0.2f), RoundedCornerShape(8.dp)),
+                .background(Bk.AccentSoft),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -1579,19 +1576,17 @@ fun SectionLabel(
     ) {
         Text(
             text = text,
-            color = Bk.Dim,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.7.sp,
+            color = Bk.Muted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f)
         )
         if (trailing != null) {
             Text(
                 text = trailing,
                 color = Bk.Dim,
-                fontSize = 9.sp,
-                fontFamily = FontFamily.Monospace,
-                letterSpacing = 0.5.sp
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace
             )
         }
     }
@@ -1621,8 +1616,8 @@ fun StatusNote(
         Text(
             text = text,
             color = tone,
-            fontSize = 9.sp,
-            lineHeight = 14.sp,
+            fontSize = 10.sp,
+            lineHeight = 15.sp,
             modifier = Modifier.weight(1f)
         )
     }
@@ -1676,6 +1671,18 @@ fun BkIcon(
                     style = stroke
                 )
                 drawLine(tint, p(10.5f, 17.5f), p(13.5f, 17.5f), stroke.width, StrokeCap.Round)
+            }
+            BkGlyph.DESKTOP -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = p(3.5f, 4.5f),
+                    size = Size(s(17f), s(12f)),
+                    cornerRadius = CornerRadius(s(2f)),
+                    style = stroke
+                )
+                drawLine(tint, p(2.5f, 20f), p(21.5f, 20f), stroke.width, StrokeCap.Round)
+                drawLine(tint, p(9f, 16.5f), p(8.2f, 20f), stroke.width, StrokeCap.Round)
+                drawLine(tint, p(15f, 16.5f), p(15.8f, 20f), stroke.width, StrokeCap.Round)
             }
             BkGlyph.SETTINGS -> {
                 drawCircle(tint, radius = s(3f), center = p(12f, 12f), style = stroke)

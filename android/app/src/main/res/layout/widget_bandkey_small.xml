@@ -8,25 +8,27 @@
     android:padding="10dp">
 
     <TextView
-        android:layout_width="match_parent"
-        android:layout_height="2dp"
-        android:background="@drawable/widget_top_line" />
+        android:id="@+id/widget_top_line"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone" />
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="28dp"
-        android:layout_marginTop="6dp"
+        android:layout_height="26dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <FrameLayout
-            android:layout_width="26dp"
-            android:layout_height="26dp"
+            android:id="@+id/widget_icon_primary"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:background="@drawable/widget_icon_bg">
 
             <ImageView
-                android:layout_width="15dp"
-                android:layout_height="15dp"
+                android:id="@+id/widget_lock_primary"
+                android:layout_width="13dp"
+                android:layout_height="13dp"
                 android:layout_gravity="center"
                 android:contentDescription="@string/app_name"
                 android:src="@drawable/ic_widget_lock" />
@@ -40,13 +42,10 @@
             android:orientation="vertical">
 
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-medium"
-                android:letterSpacing="0.18"
-                android:text="BANDKEY"
-                android:textColor="@color/bandkey_mint"
-                android:textSize="8sp" />
+                android:id="@+id/widget_brand"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/widget_device"
@@ -55,9 +54,9 @@
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
-                android:text="我的手机"
+                android:text="已配对"
                 android:textColor="@color/bandkey_text"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <FrameLayout
@@ -70,13 +69,13 @@
                 android:layout_height="wrap_content"
                 android:background="@drawable/widget_pill_on"
                 android:fontFamily="sans-serif-medium"
-                android:paddingStart="6dp"
-                android:paddingTop="2dp"
-                android:paddingEnd="6dp"
-                android:paddingBottom="2dp"
-                android:text="READY"
-                android:textColor="@color/bandkey_mint"
-                android:textSize="6.5sp" />
+                android:paddingStart="7dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="3dp"
+                android:text="就绪"
+                android:textColor="@color/bandkey_good"
+                android:textSize="9sp" />
 
             <TextView
                 android:id="@+id/widget_badge_off"
@@ -84,13 +83,13 @@
                 android:layout_height="wrap_content"
                 android:background="@drawable/widget_pill_off"
                 android:fontFamily="sans-serif-medium"
-                android:paddingStart="6dp"
-                android:paddingTop="2dp"
-                android:paddingEnd="6dp"
-                android:paddingBottom="2dp"
-                android:text="SETUP"
+                android:paddingStart="7dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="3dp"
+                android:text="待设置"
                 android:textColor="@color/bandkey_amber"
-                android:textSize="6.5sp"
+                android:textSize="9sp"
                 android:visibility="gone" />
         </FrameLayout>
     </LinearLayout>
@@ -99,12 +98,12 @@
         android:id="@+id/widget_nfc"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="6dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="NFC 钥匙 0 张 · 自动解锁关闭"
+        android:text="NFC 钥匙 0 张"
         android:textColor="@color/bandkey_muted"
-        android:textSize="8sp" />
+        android:textSize="10sp" />
 
     <TextView
         android:id="@+id/widget_last"
@@ -115,39 +114,32 @@
         android:maxLines="1"
         android:text="等待下一次解锁"
         android:textColor="@color/bandkey_dim"
-        android:textSize="7sp" />
+        android:textSize="10sp" />
 
     <LinearLayout
         android:id="@+id/widget_center"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:gravity="center_horizontal"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
         android:orientation="vertical"
         android:visibility="gone">
 
         <FrameLayout
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/widget_icon_bg">
+            android:id="@+id/widget_icon_center"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:background="@drawable/widget_icon_bg" />
 
-            <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
-                android:layout_gravity="center"
-                android:contentDescription="@string/app_name"
-                android:src="@drawable/ic_widget_lock" />
-        </FrameLayout>
+        <ImageView
+            android:id="@+id/widget_lock_center"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:src="@drawable/ic_widget_lock" />
 
         <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:fontFamily="sans-serif-medium"
-            android:letterSpacing="0.18"
-            android:text="SECURE LINK"
-            android:textColor="@color/bandkey_mint"
-            android:textSize="7sp" />
+            android:id="@+id/widget_secure_label"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
     </LinearLayout>
 
     <TextView
@@ -158,22 +150,22 @@
     <TextView
         android:id="@+id/widget_unlock"
         android:layout_width="match_parent"
-        android:layout_height="30dp"
-        android:layout_marginTop="4dp"
+        android:layout_height="34dp"
+        android:layout_marginTop="6dp"
         android:background="@drawable/widget_button_primary"
         android:clickable="true"
         android:focusable="true"
         android:fontFamily="sans-serif-medium"
         android:gravity="center"
         android:text="一键解锁"
-        android:textColor="#041014"
-        android:textSize="11sp" />
+        android:textColor="@color/bandkey_accent_ink"
+        android:textSize="12sp" />
 
     <LinearLayout
         android:id="@+id/widget_secondary"
         android:layout_width="match_parent"
-        android:layout_height="20dp"
-        android:layout_marginTop="4dp"
+        android:layout_height="32dp"
+        android:layout_marginTop="6dp"
         android:orientation="horizontal">
 
         <TextView
@@ -188,13 +180,13 @@
             android:gravity="center"
             android:text="打开应用"
             android:textColor="@color/bandkey_text"
-            android:textSize="8sp" />
+            android:textSize="10sp" />
 
         <TextView
             android:id="@+id/widget_toggle"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginStart="5dp"
+            android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:background="@drawable/widget_button_secondary"
             android:clickable="true"
@@ -203,6 +195,6 @@
             android:gravity="center"
             android:text="NFC 自动：关"
             android:textColor="@color/bandkey_muted"
-            android:textSize="8sp" />
+            android:textSize="10sp" />
     </LinearLayout>
 </LinearLayout>

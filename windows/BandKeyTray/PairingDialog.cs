@@ -14,7 +14,7 @@ internal sealed class PairingDialog : TechForm
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 250 };
     private readonly System.Windows.Forms.Timer _copyTimer = new() { Interval = 1600 };
 
-    public PairingDialog(PairingInfo pairing) : base("配对请求", new Size(540, 700))
+    public PairingDialog(PairingInfo pairing) : base("配对请求", new Size(540, 680))
     {
         _pairing = pairing;
 
@@ -23,32 +23,23 @@ internal sealed class PairingDialog : TechForm
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 13,
-            BackColor = TechPalette.Background,
+            BackColor = TechPalette.Surface,
             Margin = new Padding(0)
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        var kicker = new Label
-        {
-            Text = "PAIRING REQUEST / 新设备",
-            AutoSize = true,
-            Font = TechPalette.Caption,
-            ForeColor = TechPalette.Mint,
-            BackColor = Color.Transparent,
-            Margin = new Padding(0)
-        };
         var heading = new Label
         {
             Text = "手机正在请求配对",
             AutoSize = true,
-            Font = TechPalette.Display,
+            Font = TechPalette.HeroTitle,
             ForeColor = TechPalette.Text,
             BackColor = Color.Transparent,
-            Margin = new Padding(0, 4, 0, 0)
+            Margin = new Padding(0)
         };
         var subtitle = new Label
         {
-            Text = "确认设备名称后，把下面的 6 位 PIN 输入到手机端。",
+            Text = "在手机上输入下方 6 位 PIN 完成配对。",
             AutoSize = true,
             Font = TechPalette.Body,
             ForeColor = TechPalette.Muted,
@@ -59,26 +50,73 @@ internal sealed class PairingDialog : TechForm
         _device = new TechDeviceCard
         {
             DeviceName = pairing.DeviceName,
-            Detail = "Android · BLE REQUEST",
+            Detail = "Android 手机",
             Badge = "在线",
             Dock = DockStyle.Fill,
             Margin = new Padding(0)
         };
 
-        var fingerprint = string.IsNullOrWhiteSpace(pairing.ServerFingerprint)
-            ? "电脑端未提供身份指纹，请升级服务后重试"
-            : pairing.ServerFingerprint;
-        var identity = new TechNote(
-            $"电脑身份指纹  {fingerprint}\n请核对手机端显示的四组指纹，完全一致后再输入 PIN。",
-            TechPalette.Mint)
+        var missingFingerprint = string.IsNullOrWhiteSpace(pairing.ServerFingerprint);
+        var identity = new TechCard
+        {
+            CardColor = TechPalette.SurfaceAlt,
+            OutlineColor = TechPalette.BorderSoft,
+            Radius = 16,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0),
+            Padding = new Padding(16, 10, 16, 10)
+        };
+        var identityLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            BackColor = Color.Transparent,
             Margin = new Padding(0)
         };
+        identityLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        identityLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 17));
+        identityLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
+        identityLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+        identityLayout.Controls.Add(new Label
+        {
+            Text = "电脑身份指纹",
+            Dock = DockStyle.Fill,
+            AutoSize = false,
+            Font = TechPalette.BodySmall,
+            ForeColor = TechPalette.Muted,
+            BackColor = Color.Transparent,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Margin = new Padding(0)
+        }, 0, 0);
+        identityLayout.Controls.Add(new Label
+        {
+            Text = missingFingerprint ? "未提供身份指纹，请升级服务后重试" : pairing.ServerFingerprint,
+            Dock = DockStyle.Fill,
+            AutoSize = false,
+            Font = missingFingerprint ? TechPalette.BodySmall : TechPalette.Mono,
+            ForeColor = missingFingerprint ? TechPalette.Warning : TechPalette.Text,
+            BackColor = Color.Transparent,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Margin = new Padding(0)
+        }, 0, 1);
+        identityLayout.Controls.Add(new Label
+        {
+            Text = "请与手机端显示的四组指纹核对一致。",
+            Dock = DockStyle.Fill,
+            AutoSize = false,
+            Font = TechPalette.BodySmall,
+            ForeColor = TechPalette.Dim,
+            BackColor = Color.Transparent,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Margin = new Padding(0)
+        }, 0, 2);
+        identity.Controls.Add(identityLayout);
 
         _pinDisplay = new TechPinDisplay
         {
             Pin = FormatPin(pairing.Pin),
+            Caption = "配对 PIN",
             Dock = DockStyle.Fill,
             Margin = new Padding(0)
         };
@@ -89,15 +127,15 @@ internal sealed class PairingDialog : TechForm
             Dock = DockStyle.Fill,
             AutoSize = false,
             TextAlign = ContentAlignment.MiddleLeft,
-            Font = TechPalette.Mono,
+            Font = TechPalette.BodyBold,
             ForeColor = TechPalette.Muted,
             BackColor = Color.Transparent,
-            Margin = new Padding(2, 0, 0, 0)
+            Margin = new Padding(0)
         };
         _progress = new TechProgress
         {
             Dock = DockStyle.Fill,
-            Margin = new Padding(0, 4, 0, 0)
+            Margin = new Padding(0, 2, 0, 0)
         };
 
         var countdownPanel = new TableLayoutPanel
@@ -105,39 +143,29 @@ internal sealed class PairingDialog : TechForm
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 2,
-            BackColor = TechPalette.Background,
-            Margin = new Padding(0, 1, 0, 0)
+            BackColor = TechPalette.Surface,
+            Margin = new Padding(0)
         };
         countdownPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        countdownPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-        countdownPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 9));
+        countdownPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        countdownPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
         countdownPanel.Controls.Add(_countdown, 0, 0);
         countdownPanel.Controls.Add(_progress, 0, 1);
 
         var hint = new TechNote(
-            "PIN 只对本次配对有效，请勿通过聊天或截图发送给他人。\n配对成功后该 PIN 会立即失效。",
+            "PIN 仅本次配对有效，请勿分享或截图；配对成功后立即失效。",
             TechPalette.Warning)
         {
             Dock = DockStyle.Fill,
-            Margin = new Padding(0)
-        };
-        var channel = new Label
-        {
-            Text = "SECURE CHANNEL · ECDSA P-256 · LOCAL ONLY",
-            Dock = DockStyle.Fill,
-            AutoSize = false,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Font = TechPalette.Caption,
-            ForeColor = TechPalette.Dim,
-            BackColor = Color.Transparent,
-            Margin = new Padding(0, 8, 0, 0)
+            Margin = new Padding(0),
+            BackColor = TechPalette.Surface
         };
 
         var buttons = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
-            BackColor = TechPalette.Background,
+            BackColor = TechPalette.Surface,
             Margin = new Padding(0)
         };
         _copy = new TechButton
@@ -163,28 +191,26 @@ internal sealed class PairingDialog : TechForm
         buttons.Controls.Add(_copy);
         buttons.Controls.Add(close);
 
-        layout.Controls.Add(kicker, 0, 0);
-        layout.Controls.Add(heading, 0, 1);
-        layout.Controls.Add(subtitle, 0, 2);
-        layout.Controls.Add(_device, 0, 4);
+        layout.Controls.Add(heading, 0, 0);
+        layout.Controls.Add(subtitle, 0, 1);
+        layout.Controls.Add(_device, 0, 3);
         layout.Controls.Add(identity, 0, 5);
         layout.Controls.Add(_pinDisplay, 0, 7);
         layout.Controls.Add(countdownPanel, 0, 8);
-        layout.Controls.Add(hint, 0, 9);
-        layout.Controls.Add(channel, 0, 10);
+        layout.Controls.Add(hint, 0, 10);
         layout.Controls.Add(buttons, 0, 12);
 
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 14));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 140));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 145));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
@@ -221,7 +247,7 @@ internal sealed class PairingDialog : TechForm
         var seconds = (int)Math.Ceiling(remaining.TotalSeconds);
         if (seconds > 0)
         {
-            _countdown.Text = $"PIN 有效期剩余  {seconds / 60:00}:{seconds % 60:00}";
+            _countdown.Text = $"有效期剩余  {seconds / 60:00}:{seconds % 60:00}";
             _countdown.ForeColor = seconds <= 60 ? TechPalette.Warning : TechPalette.Muted;
             _pinDisplay.Tone = seconds <= 60 ? TechPalette.Warning : TechPalette.Mint;
             _device.Tone = seconds <= 60 ? TechPalette.Warning : TechPalette.Mint;

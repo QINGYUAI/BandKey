@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BandKey · UI redesign preview</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page: #e8efeb;
+      --surface: #fbfcfa;
+      --surface-alt: #eff4f0;
+      --ink: #17241e;
+      --muted: #64766d;
+      --line: #d8e2db;
+      --accent: #18745a;
+      --accent-ink: #ffffff;
+      --accent-soft: #e3f2e9;
+      --good: #287759;
+      --warning: #a35e27;
+      --device: #1b2923;
+      --shadow: 0 28px 72px rgba(30, 49, 39, .16);
+      --radius: 22px;
+    }
+
+    html[data-theme="night"] {
+      color-scheme: dark;
+      --page: #0c1317;
+      --surface: #121d21;
+      --surface-alt: #19272b;
+      --ink: #eaf3ef;
+      --muted: #92a6a1;
+      --line: #2a3b3e;
+      --accent: #62ddbd;
+      --accent-ink: #08241d;
+      --accent-soft: #1b3934;
+      --good: #71e1be;
+      --warning: #f2b978;
+      --device: #05090b;
+      --shadow: 0 32px 90px rgba(0, 0, 0, .38);
+    }
+
+    html[data-theme="blueprint"] {
+      color-scheme: dark;
+      --page: #111a2b;
+      --surface: #19263d;
+      --surface-alt: #22334f;
+      --ink: #f0f3fa;
+      --muted: #a0b1cf;
+      --line: #364865;
+      --accent: #a5bdff;
+      --accent-ink: #13264c;
+      --accent-soft: #293b5e;
+      --good: #a5bdff;
+      --warning: #f1c47e;
+      --device: #080f1d;
+      --shadow: 0 30px 90px rgba(0, 0, 0, .4);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-width: 360px;
+      background: var(--page);
+      color: var(--ink);
+      font-family: "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+      transition: background-color .24s ease, color .24s ease;
+    }
+
+    button { font: inherit; }
+
+    .board {
+      width: min(100%, 1660px);
+      margin: 0 auto;
+      padding: 34px 42px 24px;
+    }
+
+    .masthead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 28px;
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .identity { display: flex; align-items: center; gap: 14px; }
+
+    .brand-mark {
+      display: grid;
+      width: 42px;
+      height: 42px;
+      place-items: center;
+      color: var(--accent-ink);
+      background: var(--accent);
+      border-radius: 14px;
+    }
+
+    .brand-mark svg { width: 23px; height: 23px; }
+
+    .brand-name {
+      font-size: 16px;
+      font-weight: 760;
+      letter-spacing: .02em;
+    }
+
+    .brand-subtitle {
+      margin-top: 3px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .theme-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px;
+      background: var(--surface-alt);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+    }
+
+    .theme-button {
+      min-height: 38px;
+      padding: 0 15px;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+      font-size: 13px;
+      transition: color .18s ease, background-color .18s ease, border-color .18s ease;
+    }
+
+    .theme-button:hover { color: var(--ink); }
+    .theme-button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .theme-button[aria-pressed="true"] {
+      color: var(--ink);
+      background: var(--surface);
+      border-color: var(--line);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, .06);
+    }
+
+    .intro {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 22px 0 10px;
+    }
+
+    .intro h1 {
+      margin: 0;
+      font-size: clamp(25px, 3vw, 36px);
+      font-weight: 720;
+      letter-spacing: -.045em;
+    }
+
+    .intro p {
+      max-width: 630px;
+      margin: 8px 0 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    .version-label {
+      flex: none;
+      padding: 9px 13px;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      font-size: 12px;
+    }
+
+    .stage {
+      display: grid;
+      grid-template-columns: 365px 510px;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(60px, 9vw, 150px);
+      padding: 26px 0 24px;
+    }
+
+    .mockup-column { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+
+    .mockup-caption {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .mockup-caption strong { color: var(--ink); font-size: 13px; font-weight: 680; }
+
+    .phone-frame {
+      width: 365px;
+      height: 738px;
+      padding: 9px;
+      background: var(--device);
+      border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+      border-radius: 42px;
+      box-shadow: var(--shadow);
+    }
+
+    .phone-screen {
+      position: relative;
+      display: flex;
+      height: 100%;
+      flex-direction: column;
+      overflow: hidden;
+      padding: 15px 17px 13px;
+      background: var(--surface);
+      border-radius: 34px;
+    }
+
+    .phone-statusbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 1px 5px 11px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .status-icons { color: var(--muted); letter-spacing: 2px; }
+
+    .phone-brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 0 20px;
+    }
+
+    .phone-brand-left { display: flex; align-items: center; gap: 9px; }
+
+    .phone-brand .brand-mark { width: 34px; height: 34px; border-radius: 11px; }
+    .phone-brand .brand-mark svg { width: 19px; height: 19px; }
+    .phone-brand .brand-name { font-size: 14px; }
+    .connection-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 10px;
+      color: var(--good);
+      background: var(--accent-soft);
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 650;
+    }
+
+    .connection-dot::before {
+      width: 7px;
+      height: 7px;
+      content: "";
+      background: currentColor;
+      border-radius: 50%;
+    }
+
+    .phone-greeting { color: var(--muted); font-size: 12px; }
+    .phone-title { margin: 5px 0 2px; font-size: 27px; font-weight: 730; letter-spacing: -.04em; }
+    .phone-copy { color: var(--muted); font-size: 12px; line-height: 1.55; }
+
+    .computer-chip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 16px;
+      padding: 11px 12px;
+      background: var(--surface-alt);
+      border: 1px solid var(--line);
+      border-radius: 15px;
+    }
+
+    .computer-icon {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 11px;
+    }
+
+    .computer-icon svg { width: 18px; height: 18px; }
+    .computer-name { font-size: 12px; font-weight: 680; }
+    .computer-detail { margin-top: 3px; color: var(--muted); font-size: 10px; }
+    .computer-chevron { margin-left: auto; color: var(--muted); font-size: 19px; }
+
+    .unlock-button {
+      display: flex;
+      width: 100%;
+      min-height: 58px;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 13px;
+      color: var(--accent-ink);
+      background: var(--accent);
+      border: 0;
+      border-radius: 17px;
+      font-size: 15px;
+      font-weight: 720;
+      box-shadow: 0 8px 18px color-mix(in srgb, var(--accent) 20%, transparent);
+    }
+
+    .unlock-button svg { width: 19px; height: 19px; }
+    .button-subtitle { margin-top: 6px; color: var(--muted); text-align: center; font-size: 10px; }
+
+    .status-list {
+      margin-top: 18px;
+      padding: 0 12px;
+      background: var(--surface-alt);
+      border: 1px solid var(--line);
+      border-radius: 17px;
+    }
+
+    .status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 42px;
+      gap: 10px;
+      border-bottom: 1px solid var(--line);
+      font-size: 11px;
+    }
+
+    .status-row:last-child { border-bottom: 0; }
+    .status-label { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+    .status-label svg { width: 15px; height: 15px; color: var(--accent); }
+    .status-value { font-weight: 650; }
+
+    .nfc-tile {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      margin-top: 12px;
+      padding: 12px;
+      background: var(--accent-soft);
+      border-radius: 16px;
+    }
+
+    .nfc-glyph {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      color: var(--accent);
+      background: var(--surface);
+      border-radius: 12px;
+      font-size: 17px;
+    }
+
+    .nfc-title { font-size: 11px; font-weight: 700; }
+    .nfc-copy { margin-top: 3px; color: var(--muted); font-size: 10px; }
+    .nfc-state { margin-left: auto; color: var(--good); font-size: 10px; font-weight: 700; }
+
+    .bottom-nav {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      margin-top: auto;
+      padding: 7px 4px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .nav-item {
+      display: flex;
+      min-height: 50px;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      color: var(--muted);
+      border-radius: 13px;
+      font-size: 10px;
+    }
+
+    .nav-item svg { width: 17px; height: 17px; }
+    .nav-item.active { color: var(--accent); background: var(--accent-soft); font-weight: 700; }
+
+    .desktop-frame {
+      width: 510px;
+      overflow: hidden;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 21px;
+      box-shadow: var(--shadow);
+    }
+
+    .window-chrome {
+      display: flex;
+      height: 47px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 15px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .window-title { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; }
+    .window-title .brand-mark { width: 24px; height: 24px; border-radius: 8px; }
+    .window-title .brand-mark svg { width: 14px; height: 14px; }
+    .window-controls { display: flex; gap: 17px; color: var(--muted); font-size: 13px; }
+
+    .desktop-body { padding: 24px 25px 20px; }
+    .desktop-topline { display: flex; align-items: center; justify-content: space-between; }
+    .service-state { display: flex; align-items: center; gap: 8px; color: var(--good); font-size: 11px; font-weight: 680; }
+    .service-state::before { width: 8px; height: 8px; background: currentColor; border-radius: 50%; content: ""; }
+    .version { color: var(--muted); font-size: 11px; }
+
+    .desktop-title { margin: 20px 0 4px; font-size: 26px; font-weight: 730; letter-spacing: -.035em; }
+    .desktop-description { color: var(--muted); font-size: 12px; line-height: 1.55; }
+
+    .ready-card {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+      margin-top: 17px;
+      padding: 16px;
+      background: var(--accent-soft);
+      border-radius: 17px;
+    }
+
+    .ready-icon {
+      display: grid;
+      width: 46px;
+      height: 46px;
+      flex: none;
+      place-items: center;
+      color: var(--accent);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 15px;
+    }
+
+    .ready-icon svg { width: 23px; height: 23px; }
+    .ready-copy strong { display: block; font-size: 13px; }
+    .ready-copy span { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
+    .ready-score { margin-left: auto; color: var(--good); font-size: 12px; font-weight: 760; white-space: nowrap; }
+
+    .desktop-section-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 20px 0 9px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 720;
+    }
+
+    .desktop-section-title::after { height: 1px; flex: 1; background: var(--line); content: ""; }
+
+    .telemetry {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      overflow: hidden;
+      background: var(--surface-alt);
+      border: 1px solid var(--line);
+      border-radius: 15px;
+    }
+
+    .telemetry-item { min-height: 66px; padding: 11px 12px; border-right: 1px solid var(--line); }
+    .telemetry-item:last-child { border-right: 0; }
+    .telemetry-label { color: var(--muted); font-size: 10px; }
+    .telemetry-value { margin-top: 7px; font-size: 12px; font-weight: 700; }
+
+    .pair-action {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-height: 58px;
+      margin-top: 17px;
+      padding: 10px 14px;
+      color: var(--accent-ink);
+      background: var(--accent);
+      border-radius: 15px;
+    }
+
+    .pair-action svg { width: 21px; height: 21px; flex: none; }
+    .pair-action strong { display: block; font-size: 12px; }
+    .pair-action span { display: block; margin-top: 3px; font-size: 10px; opacity: .76; }
+    .pair-action .arrow { margin-left: auto; font-size: 18px; opacity: .8; }
+
+    .action-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+    .action-item {
+      display: flex;
+      min-height: 54px;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 10px;
+      background: var(--surface-alt);
+      border: 1px solid var(--line);
+      border-radius: 13px;
+    }
+
+    .action-icon { display: grid; width: 31px; height: 31px; flex: none; place-items: center; color: var(--accent); background: var(--accent-soft); border-radius: 10px; }
+    .action-icon svg { width: 16px; height: 16px; }
+    .action-item strong { display: block; font-size: 10px; }
+    .action-item span { display: block; margin-top: 3px; color: var(--muted); font-size: 9px; }
+
+    .desktop-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 18px;
+      padding-top: 13px;
+      color: var(--muted);
+      border-top: 1px solid var(--line);
+      font-size: 10px;
+    }
+
+    .principles {
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+    }
+
+    .principle {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 13px;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      font-size: 11px;
+    }
+
+    .swatch { width: 9px; height: 9px; background: var(--accent); border-radius: 50%; }
+    .swatch.warning { background: var(--warning); }
+    .swatch.good { background: var(--good); }
+
+    @media (max-width: 1020px) {
+      .board { padding: 24px 22px; }
+      .stage { grid-template-columns: 1fr; gap: 35px; }
+      .desktop-frame { width: min(510px, 100%); }
+    }
+
+    @media (max-width: 600px) {
+      .masthead, .intro { align-items: flex-start; flex-direction: column; }
+      .theme-controls { width: 100%; }
+      .theme-button { flex: 1; padding: 0 8px; }
+      .phone-frame { width: min(365px, 100%); height: 720px; }
+      .desktop-body { padding: 18px 16px; }
+      .desktop-title { font-size: 23px; }
+      .principles { align-items: flex-start; flex-direction: column; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="board">
+    <header class="masthead">
+      <div class="identity">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 19 6v5c0 4.5-2.7 7.6-7 10-4.3-2.4-7-5.5-7-10V6l7-3Z"/><path d="m9.5 12 1.7 1.7 3.5-3.8"/></svg>
+        </div>
+        <div>
+          <div class="brand-name">BandKey</div>
+          <div class="brand-subtitle">Android + Windows · 界面改版预览</div>
+        </div>
+      </div>
+      <nav class="theme-controls" aria-label="切换设计方向">
+        <button class="theme-button" data-theme-choice="day" aria-pressed="false">晨雾 · 清晰</button>
+        <button class="theme-button" data-theme-choice="night" aria-pressed="true">夜航 · 克制</button>
+        <button class="theme-button" data-theme-choice="blueprint" aria-pressed="false">蓝图 · 精密</button>
+      </nav>
+    </header>
+
+    <section class="intro">
+      <div>
+        <h1>让“现在能不能解锁”一眼可见</h1>
+        <p>同一组真实功能，三种视觉语言。手机优先显示连接和解锁动作，电脑端聚焦服务状态与管理入口。</p>
+      </div>
+      <div class="version-label">概念稿 · 可切换配色 · 未改动业务逻辑</div>
+    </section>
+
+    <section class="stage" aria-label="Android 与 Windows 界面预览">
+      <div class="mockup-column">
+        <div class="mockup-caption"><strong>Android · 解锁主页</strong><span>手机端</span></div>
+        <div class="phone-frame">
+          <div class="phone-screen">
+            <div class="phone-statusbar"><span>9:41</span><span class="status-icons">●  ▮▮  ▰</span></div>
+            <div class="phone-brand">
+              <div class="phone-brand-left">
+                <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 19 6v5c0 4.5-2.7 7.6-7 10-4.3-2.4-7-5.5-7-10V6l7-3Z"/><path d="m9.5 12 1.7 1.7 3.5-3.8"/></svg></div>
+                <span class="brand-name">BandKey</span>
+              </div>
+              <span class="connection-dot">电脑在线</span>
+            </div>
+            <div class="phone-greeting">安全连接已建立</div>
+            <h2 class="phone-title">电脑已就绪</h2>
+            <div class="phone-copy">确认状态后，一键提交手机签名解锁。</div>
+            <div class="computer-chip">
+              <div class="computer-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2.5 20h19M9 16l-.8 4m6.6-4 .8 4"/></svg></div>
+              <div><div class="computer-name">我的电脑</div><div class="computer-detail">蓝牙已连接 · Windows 11</div></div>
+              <span class="computer-chevron">›</span>
+            </div>
+            <div class="unlock-button" aria-label="立即解锁预览">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><path d="M12 14v3"/></svg>
+              <span>立即解锁</span>
+            </div>
+            <div class="button-subtitle">使用本机密钥签名 · 电脑本地验证</div>
+            <div class="status-list">
+              <div class="status-row"><span class="status-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.5 9.5 17 19 7"/></svg>连接通道</span><span class="status-value">蓝牙正常</span></div>
+              <div class="status-row"><span class="status-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 19 6v5c0 4-2.5 7-7 10-4.5-3-7-6-7-10V6l7-3Z"/></svg>设备身份</span><span class="status-value">已配对</span></div>
+              <div class="status-row"><span class="status-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></svg>Windows 凭据</span><span class="status-value">已保存</span></div>
+            </div>
+            <div class="nfc-tile">
+              <span class="nfc-glyph">⌁</span>
+              <div><div class="nfc-title">NFC 钥匙</div><div class="nfc-copy">贴卡即可发起安全验证</div></div>
+              <span class="nfc-state">已开启</span>
+            </div>
+            <nav class="bottom-nav" aria-label="主导航">
+              <div class="nav-item active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></svg>解锁</div>
+              <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 9h8M8 13h5"/></svg>设备</div>
+              <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 1.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5v.2h-2.6v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1-1.8-1.8.1-.1A1.7 1.7 0 0 0 8 15a1.7 1.7 0 0 0-1.5-1H6.3v-2.6h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1 1.8-1.8.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5v-.2H15v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1 1.8 1.8-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.5 1h.2V14h-.2a1.7 1.7 0 0 0-1.5 1Z"/></svg>设置</div>
+            </nav>
+          </div>
+        </div>
+      </div>
+
+      <div class="mockup-column">
+        <div class="mockup-caption"><strong>Windows · 托盘控制中心</strong><span>桌面端</span></div>
+        <div class="desktop-frame">
+          <div class="window-chrome">
+            <div class="window-title"><div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 19 6v5c0 4.5-2.7 7.6-7 10-4.3-2.4-7-5.5-7-10V6l7-3Z"/></svg></div><span>BandKey</span></div>
+            <div class="window-controls" aria-hidden="true"><span>–</span><span>□</span><span>×</span></div>
+          </div>
+          <div class="desktop-body">
+            <div class="desktop-topline"><span class="service-state">服务运行中</span><span class="version">v1.9.1</span></div>
+            <h2 class="desktop-title">本机已就绪</h2>
+            <div class="desktop-description">手机已配对，电脑锁定后可以直接确认解锁。</div>
+            <div class="ready-card">
+              <div class="ready-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 19 6v5c0 4.5-2.7 7.6-7 10-4.3-2.4-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+              <div class="ready-copy"><strong>解锁安全链路正常</strong><span>身份、通道和 Windows 凭据均已就绪</span></div>
+              <span class="ready-score">3 / 3</span>
+            </div>
+            <div class="desktop-section-title">实时状态</div>
+            <div class="telemetry">
+              <div class="telemetry-item"><div class="telemetry-label">蓝牙广播</div><div class="telemetry-value">正在广播</div></div>
+              <div class="telemetry-item"><div class="telemetry-label">已配对设备</div><div class="telemetry-value">5 台</div></div>
+              <div class="telemetry-item"><div class="telemetry-label">解锁凭据</div><div class="telemetry-value">已保存</div></div>
+            </div>
+            <div class="pair-action">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-3 3 3 3m-6 0 3 3"/></svg>
+              <div><strong>查看配对 PIN</strong><span>等待新手机发起配对</span></div>
+              <span class="arrow">›</span>
+            </div>
+            <div class="desktop-section-title">快捷管理</div>
+            <div class="action-grid">
+              <div class="action-item"><div class="action-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 9h8M8 13h5"/></svg></div><div><strong>已配对设备</strong><span>管理授权手机</span></div></div>
+              <div class="action-item"><div class="action-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></svg></div><div><strong>解锁凭据</strong><span>本机 DPAPI 加密</span></div></div>
+              <div class="action-item"><div class="action-icon">⌁</div><div><strong>NFC 钥匙</strong><span>由手机管理</span></div></div>
+              <div class="action-item"><div class="action-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 6M4 12l2 6a7 7 0 0 0 12.4-3"/></svg></div><div><strong>重新广播</strong><span>蓝牙广播中</span></div></div>
+            </div>
+            <div class="desktop-footer"><span>仅限本机局域网 · DPAPI 保护</span><span>文档　更新　日志</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="principles" aria-label="界面语义">
+      <div class="principle"><span class="swatch good"></span>可解锁状态优先呈现</div>
+      <div class="principle"><span class="swatch"></span>主操作固定且清楚</div>
+      <div class="principle"><span class="swatch warning"></span>等待与错误使用明确文案</div>
+      <div class="principle">配对、凭据、NFC 保留原有功能</div>
+    </footer>
+  </main>
+  <script>
+    const themes = ["day", "night", "blueprint"];
+    const buttons = document.querySelectorAll("[data-theme-choice]");
+
+    function selectTheme(theme) {
+      if (!themes.includes(theme)) return;
+      document.documentElement.dataset.theme = theme;
+      buttons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.themeChoice === theme)));
+    }
+
+    buttons.forEach(button => button.addEventListener("click", () => selectTheme(button.dataset.themeChoice)));
+    selectTheme(new URLSearchParams(location.search).get("theme") || "night");
+  </script>
+</body>
+</html>

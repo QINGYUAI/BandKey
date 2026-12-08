@@ -68,21 +68,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import java.io.File
 import java.security.KeyPair
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -118,12 +116,11 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
 
         val prefs = getSharedPreferences("bandkey", Context.MODE_PRIVATE)
+        val savedTheme = BkTheme.fromPreference(prefs.getString("ui_theme", null))
+        Bk.selectTheme(savedTheme)
+        applySystemBarStyle(savedTheme)
         val savedUrl = prefs.getString("server_url", null)
         val savedMode = prefs.getString("transport_mode", null)
             ?.takeIf { it == "ble" || it == "wifi" }
@@ -137,9 +134,16 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
         ensureBlePermissions()
 
         setContent {
-            BandKeyTheme {
+            BandKeyTheme(Bk.theme) {
                 BandKeyScreen(
                     initialMode = savedMode,
+                    initialTheme = savedTheme,
+                    onThemeChange = { value ->
+                        Bk.selectTheme(value)
+                        applySystemBarStyle(value)
+                        prefs.edit().putString("ui_theme", value.preferenceKey).apply()
+                        BandKeyWidgetProvider.refresh(this@MainActivity)
+                    },
                     initialUrl = savedUrl.orEmpty(),
                     initialDeviceName = savedDeviceName,
                     initialUnlockChannel = savedUnlockChannel,
@@ -168,6 +172,16 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
                 )
             }
         }
+    }
+
+    private fun applySystemBarStyle(theme: BkTheme) {
+        val transparent = android.graphics.Color.TRANSPARENT
+        val style = if (theme.lightSystemBars) {
+            SystemBarStyle.light(transparent, transparent)
+        } else {
+            SystemBarStyle.dark(transparent)
+        }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 
     override fun onResume() {
@@ -369,6 +383,8 @@ private data class NfcOverwriteTarget(
 @Composable
 private fun BandKeyScreen(
     initialMode: String,
+    initialTheme: BkTheme,
+    onThemeChange: (BkTheme) -> Unit,
     initialUrl: String,
     initialDeviceName: String,
     initialUnlockChannel: String,
@@ -390,6 +406,7 @@ private fun BandKeyScreen(
     val nfcKeyStore = remember { NfcKeyStore(context) }
 
     var tab by remember { mutableStateOf(MainTab.UNLOCK) }
+    var theme by remember { mutableStateOf(initialTheme) }
     var mode by remember { mutableStateOf(initialMode) }
     var serverUrl by remember { mutableStateOf(initialUrl) }
     var deviceName by remember { mutableStateOf(initialDeviceName) }
@@ -1419,7 +1436,6 @@ private fun BandKeyScreen(
                 ) { current ->
                     when (current) {
                         MainTab.UNLOCK -> UnlockHome(
-                            deviceName = deviceName,
                             mode = mode,
                             activeChannel = activeChannel,
                             paired = paired,
@@ -1449,7 +1465,8 @@ private fun BandKeyScreen(
                                 }
                             },
                             onUnlock = { unlock() },
-                            onPair = { openPairing() }
+                            onPair = { openPairing() },
+                            onOpenSettings = { tab = MainTab.SETTINGS }
                         )
                         MainTab.DEVICES -> DevicesScreen(
                             deviceName = deviceName,
@@ -1468,6 +1485,11 @@ private fun BandKeyScreen(
                             onDeleteNfc = { record -> nfcDeleteTarget = record }
                         )
                         MainTab.SETTINGS -> SettingsScreen(
+                            theme = theme,
+                            onThemeChange = { value ->
+                                theme = value
+                                onThemeChange(value)
+                            },
                             mode = mode,
                             serverUrl = serverUrl,
                             deviceName = deviceName,
@@ -1642,7 +1664,6 @@ private fun BandKeyScreen(
 
 @Composable
 private fun UnlockHome(
-    deviceName: String,
     mode: String,
     activeChannel: String?,
     paired: Boolean,
@@ -1665,11 +1686,11 @@ private fun UnlockHome(
     onOpenNfcSettings: () -> Unit,
     onRefreshNfc: () -> Unit,
     onUnlock: () -> Unit,
-    onPair: () -> Unit
+    onPair: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     if (nfcMode) {
         NfcUnlockHome(
-            deviceName = deviceName,
             paired = paired,
             pcStatus = pcStatus,
             credentialReady = credentialReady,
@@ -1694,7 +1715,6 @@ private fun UnlockHome(
     }
 
     PhoneUnlockHome(
-        deviceName = deviceName,
         mode = mode,
         activeChannel = activeChannel,
         paired = paired,
@@ -1703,15 +1723,16 @@ private fun UnlockHome(
         busy = busy,
         status = status,
         lastReceipt = lastReceipt,
+        nfcKeys = nfcKeys,
         onChannelChange = onChannelChange,
         onUnlock = onUnlock,
-        onPair = onPair
+        onPair = onPair,
+        onOpenSettings = onOpenSettings
     )
 }
 
 @Composable
 private fun PhoneUnlockHome(
-    deviceName: String,
     mode: String,
     activeChannel: String?,
     paired: Boolean,
@@ -1720,233 +1741,270 @@ private fun PhoneUnlockHome(
     busy: Boolean,
     status: String,
     lastReceipt: UnlockReceipt?,
+    nfcKeys: List<NfcKeyRecord>,
     onChannelChange: (String) -> Unit,
     onUnlock: () -> Unit,
-    onPair: () -> Unit
+    onPair: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val dialSize = minOf(maxWidth * 0.68f, maxHeight * 0.38f, 248.dp)
-        val channelValue = when (activeChannel) {
-            "ble" -> "蓝牙 LE"
-            "lan" -> "局域网"
-            else -> if (mode == "ble") "蓝牙优先" else "局域网"
-        }
+    val channelValue = when (activeChannel) {
+        "ble" -> "蓝牙 LE"
+        "lan" -> "局域网"
+        else -> if (mode == "ble") "蓝牙优先" else "局域网优先"
+    }
+    val pcHeading = when {
+        busy -> "正在连接电脑"
+        !paired -> "先配对一台电脑"
+        !pcStatus.checked -> "正在确认电脑状态"
+        pcStatus.protocolVersion < 2 -> "电脑服务需要升级"
+        !pcStatus.online -> "电脑离线"
+        pcStatus.revoked -> "设备已被电脑撤销"
+        !pcStatus.paired -> "电脑未确认此设备"
+        pcStatus.credentialRejected -> "Windows 凭据已失效"
+        !pcStatus.credentialSet -> "电脑缺少解锁凭据"
+        !pcStatus.isLocked -> "电脑未锁屏或组件未就绪"
+        else -> "电脑已就绪"
+    }
+    val linkValue = when {
+        !paired -> "尚未配对"
+        pcStatus.online -> "已连接"
+        else -> "等待连接"
+    }
 
-        val pcHeading = when {
-            busy -> "正在连接电脑"
-            !paired -> "先配对一台电脑"
-            !pcStatus.checked -> "正在确认电脑状态"
-            pcStatus.protocolVersion < 2 -> "电脑服务需要升级"
-            !pcStatus.online -> "电脑离线"
-            pcStatus.revoked -> "设备已被电脑撤销"
-            !pcStatus.paired -> "电脑未确认此设备"
-            pcStatus.credentialRejected -> "Windows 凭据已失效"
-            !pcStatus.credentialSet -> "电脑缺少解锁凭据"
-            !pcStatus.isLocked -> "电脑未锁屏或组件未就绪"
-            else -> "电脑已就绪"
-        }
-        val pcDialTitle = when {
-            busy -> "正在验证"
-            !paired -> "等待配对"
-            !pcStatus.checked -> "正在同步"
-            pcStatus.protocolVersion < 2 -> "需要升级"
-            !pcStatus.online -> "等待电脑"
-            pcStatus.revoked -> "授权已撤销"
-            pcStatus.credentialRejected -> "凭据已失效"
-            !pcStatus.credentialSet -> "凭据待确认"
-            !pcStatus.isLocked -> "未锁屏/组件未就绪"
-            else -> "手机已认证"
-        }
-        val pcDialLabel = when {
-            busy -> "VERIFYING"
-            !paired -> "STANDBY"
-            !pcStatus.checked -> "SYNCING"
-            pcStatus.protocolVersion < 2 -> "UPGRADE"
-            !pcStatus.online -> "OFFLINE"
-            pcStatus.revoked -> "REVOKED"
-            pcStatus.credentialRejected || !pcStatus.credentialSet -> "ATTENTION"
-            !pcStatus.isLocked -> "NOT READY"
-            else -> "READY"
-        }
-        val pcChannelMeta = when {
-            !pcStatus.checked -> "正在同步"
-            pcStatus.online -> "状态已确认"
-            else -> "按需建立连接"
-        }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp)
+    ) {
+        Spacer(Modifier.height(12.dp))
+        BrandHeader(
+            statusText = when {
+                !paired -> "待配对"
+                busy || !pcStatus.checked -> "连接中"
+                pcStatus.online -> "电脑在线"
+                else -> "电脑离线"
+            },
+            tone = when {
+                !paired -> Bk.Iris
+                busy || !pcStatus.checked -> Bk.Amber
+                pcStatus.online -> Bk.Good
+                else -> Bk.Coral
+            },
+            pulsing = busy
+        )
 
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp)
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
         ) {
-            Spacer(Modifier.height(12.dp))
-            BrandHeader(
-                statusText = when {
-                    busy -> "CONNECTING"
-                    paired -> "PAIRED"
-                    else -> "STANDBY"
-                },
-                tone = when {
-                    busy -> Bk.Amber
-                    paired -> Bk.Mint
-                    else -> Bk.Iris
-                },
-                pulsing = busy
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = if (paired) "安全连接已建立" else "尚未建立安全连接",
+                color = Bk.Muted,
+                fontSize = 11.sp
             )
-            Spacer(Modifier.height(12.dp))
-            SegmentedControl(
-                options = listOf("蓝牙 LE", "NFC 钥匙"),
-                selectedIndex = 0,
-                onSelect = { index -> if (index == 1) onChannelChange("nfc") },
-                modifier = Modifier.fillMaxWidth()
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = pcHeading,
+                color = Bk.Text,
+                fontSize = 27.sp,
+                lineHeight = 32.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (paired) "锁定电脑后，点按即可解锁" else "先在电脑托盘开启配对",
+                color = Bk.Muted,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
             )
 
-            Column(
+            Spacer(Modifier.height(16.dp))
+            TechCard(
                 modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onOpenSettings() },
+                padding = 13.dp
             ) {
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    text = "${greeting()}，${deviceName.ifBlank { "我的手机" }}",
-                    color = Bk.Muted,
-                    fontSize = 11.sp,
-                    letterSpacing = 0.4.sp
-                )
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    text = pcHeading,
-                    color = Bk.Text,
-                    fontSize = 29.sp,
-                    lineHeight = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.2.sp
-                )
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    text = if (paired) {
-                        "本机签名验证 · 私钥不出手机"
-                    } else {
-                        "蓝牙优先，局域网自动回退"
-                    },
-                    color = Bk.Dim,
-                    fontSize = 10.sp,
-                    letterSpacing = 0.5.sp
-                )
-
-                Spacer(Modifier.height(14.dp))
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    TrustDial(
-                        channelReady = pcStatus.online,
-                        identityReady = paired && !pcStatus.revoked,
-                        credentialReady = credentialReady,
-                        busy = busy,
-                        statusLabel = pcDialLabel,
-                        title = pcDialTitle,
-                        subtitle = if (paired) {
-                            "ECDSA P-256 · ANDROID"
-                        } else {
-                            "等待绑定设备身份"
-                        },
-                        modifier = Modifier.size(dialSize)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GlyphBadge(
+                        glyph = BkGlyph.DESKTOP,
+                        tone = Bk.Mint,
+                        size = 38.dp
+                    )
+                    Spacer(Modifier.width(11.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "我的电脑",
+                            color = Bk.Text,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "$channelValue · $linkValue",
+                            color = Bk.Muted,
+                            fontSize = 10.sp
+                        )
+                    }
+                    BkIcon(
+                        glyph = BkGlyph.CHEVRON_RIGHT,
+                        tint = Bk.Dim,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
-
-                Spacer(Modifier.height(14.dp))
-                StatusRail(
-                    items = listOf(
-                        RailItem(
-                            label = "连接通道",
-                            value = channelValue,
-                            meta = pcChannelMeta,
-                            tone = if (mode == "ble") Bk.Mint else Bk.Iris,
-                            pulsing = busy
-                        ),
-                        RailItem(
-                            label = "设备身份",
-                            value = when {
-                                pcStatus.revoked -> "已撤销"
-                                paired -> "已认证"
-                                else -> "未配对"
-                            },
-                            meta = if (paired) "ECDSA P-256" else "等待设备密钥",
-                            tone = if (pcStatus.revoked) Bk.Coral else if (paired) Bk.Iris else Bk.Amber
-                        ),
-                        RailItem(
-                            label = "Windows 凭据",
-                            value = if (credentialReady) "已保存" else "待确认",
-                            meta = "仅存于电脑",
-                            tone = if (credentialReady) Bk.Mint else Bk.Amber,
-                            pulsing = !credentialReady
-                        )
-                    )
-                )
-
-                Spacer(Modifier.height(20.dp))
-                SectionLabel(
-                    text = "ACTIVITY",
-                    trailing = if (lastReceipt != null) "RECEIPT" else "LOCAL"
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = lastReceipt?.let {
-                        "上次解锁 ${formatShortTime(it.at)} · ${it.channel}"
-                    } ?: "最近一次解锁回执会在成功后显示",
-                    color = if (lastReceipt != null) Bk.Muted else Bk.Dim,
-                    fontSize = 10.sp,
-                    lineHeight = 15.sp
-                )
-                Spacer(Modifier.height(16.dp))
             }
 
-            PrimaryAction(
-                text = if (paired) {
-                    if (busy) "正在解锁…" else "解 锁 电 脑"
-                } else {
-                    "配对电脑"
-                },
-                secondaryText = if (paired) {
-                    if (busy) "等待电脑响应" else "点按后等待电脑响应"
-                } else {
-                    "安全绑定本机密钥"
-                },
-                enabled = !busy && (
-                    !paired || (
-                        (pcStatus.checked && pcStatus.protocolVersion < 2) ||
-                            (
-                                pcStatus.online &&
-                                    pcStatus.paired &&
-                                    pcStatus.credentialSet &&
-                                    !pcStatus.credentialRejected
-                                )
-                        )
+            Spacer(Modifier.height(12.dp))
+            StatusRail(
+                items = listOf(
+                    RailItem(
+                        label = "连接通道",
+                        value = channelValue,
+                        tone = if (pcStatus.online) Bk.Good else Bk.Amber,
+                        pulsing = busy,
+                        glyph = if (mode == "ble") BkGlyph.BLUETOOTH else BkGlyph.LINK
                     ),
-                busy = busy,
-                glyph = if (paired) BkGlyph.LOCK else BkGlyph.KEY,
-                onClick = if (paired) onUnlock else onPair,
-                modifier = Modifier.fillMaxWidth()
+                    RailItem(
+                        label = "设备身份",
+                        value = when {
+                            pcStatus.revoked -> "已撤销"
+                            paired -> "已配对"
+                            else -> "未配对"
+                        },
+                        tone = when {
+                            pcStatus.revoked -> Bk.Coral
+                            paired -> Bk.Good
+                            else -> Bk.Iris
+                        },
+                        glyph = BkGlyph.SHIELD
+                    ),
+                    RailItem(
+                        label = "Windows 凭据",
+                        value = when {
+                            credentialReady -> "已保存"
+                            pcStatus.credentialRejected -> "已失效"
+                            else -> "待确认"
+                        },
+                        tone = when {
+                            credentialReady -> Bk.Good
+                            pcStatus.credentialRejected -> Bk.Coral
+                            else -> Bk.Amber
+                        },
+                        glyph = BkGlyph.KEY
+                    )
+                )
             )
-            Spacer(Modifier.height(9.dp))
-            StatusNote(
-                text = status,
-                tone = if (status.contains("失败") || status.contains("错误")) {
-                    Bk.Coral
-                } else {
-                    Bk.Dim
-                },
-                modifier = Modifier.padding(horizontal = 2.dp)
-            )
-            Spacer(Modifier.height(10.dp))
+
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Bk.AccentSoft)
+                    .clickable { onChannelChange("nfc") }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Bk.Surface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BkIcon(
+                        glyph = BkGlyph.NFC,
+                        tint = Bk.Mint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "NFC 钥匙",
+                        color = Bk.Text,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = if (nfcKeys.isEmpty()) {
+                            "绑定实体卡作为备用钥匙"
+                        } else {
+                            "贴卡即可发起安全验证"
+                        },
+                        color = Bk.Muted,
+                        fontSize = 10.sp
+                    )
+                }
+                Text(
+                    text = if (nfcKeys.isEmpty()) "去绑定" else "已开启",
+                    color = Bk.Good,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            if (lastReceipt != null) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "上次解锁 ${formatClockTime(lastReceipt.at)} · ${lastReceipt.channel}",
+                    color = Bk.Dim,
+                    fontSize = 10.sp
+                )
+            }
+            Spacer(Modifier.height(16.dp))
         }
+
+        PrimaryAction(
+            text = when {
+                paired && busy -> "正在解锁…"
+                paired -> "立即解锁"
+                else -> "配对电脑"
+            },
+            secondaryText = if (paired) {
+                "本机密钥签名 · 电脑本地验证"
+            } else {
+                "安全绑定本机密钥"
+            },
+            enabled = !busy && (
+                !paired || (
+                    (pcStatus.checked && pcStatus.protocolVersion < 2) ||
+                        (
+                            pcStatus.online &&
+                                pcStatus.paired &&
+                                pcStatus.credentialSet &&
+                                !pcStatus.credentialRejected
+                            )
+                    )
+                ),
+            busy = busy,
+            glyph = if (paired) BkGlyph.LOCK else BkGlyph.KEY,
+            onClick = if (paired) onUnlock else onPair,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = status,
+            color = if (status.contains("失败") || status.contains("错误")) {
+                Bk.Coral
+            } else {
+                Bk.Dim
+            },
+            fontSize = 9.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(10.dp))
     }
 }
 
 @Composable
 private fun NfcUnlockHome(
-    deviceName: String,
     paired: Boolean,
     pcStatus: PcStatus,
     credentialReady: Boolean,
@@ -1978,7 +2036,7 @@ private fun NfcUnlockHome(
 
     val heading = when {
         nfcAvailability == NfcAvailability.UNSUPPORTED -> "这台手机不支持 NFC"
-        nfcAvailability == NfcAvailability.DISABLED -> "NFC 已关闭"
+        nfcAvailability == NfcAvailability.DISABLED -> "请开启 NFC"
         scanning && activeKey == null -> "绑定 NFC 钥匙"
         scanning -> "贴卡解锁"
         writing -> "正在写入卡片"
@@ -1997,31 +2055,31 @@ private fun NfcUnlockHome(
     }
     val subtitle = when {
         nfcAvailability == NfcAvailability.UNSUPPORTED ->
-            "NFC 解锁需要具备读卡能力的 Android 手机，当前仍可使用蓝牙或局域网。"
+            "NFC 解锁需要读卡硬件，仍可使用蓝牙或局域网。"
         nfcAvailability == NfcAvailability.DISABLED ->
-            "请先在系统设置中开启 NFC，然后返回重试。"
+            "请先在系统设置中开启 NFC。"
         scanning && activeKey == null ->
-            "请将 NFC 卡贴近手机背面；空白卡会直接写入新的随机身份令牌，已有数据的卡会先询问是否覆盖。"
+            "将卡片贴近手机背面；已有数据会先询问是否覆盖。"
         scanning ->
-            "将 NFC 钥匙靠近手机背面，保持 1–2 秒。"
+            "将 NFC 钥匙贴近手机背面。"
         writing ->
-            "请保持卡片贴近手机，写入完成后会自动保存。"
+            "保持卡片贴近手机，写入完成后自动保存。"
         confirming ->
-            nfcNotice.ifBlank { "卡片已有其他 NDEF 数据，请确认是否覆盖。" }
+            nfcNotice.ifBlank { "卡片已有其他数据，确认后覆盖。" }
         verifying ->
-            "已读取身份令牌，正在本机核对授权。"
+            "正在本机核对钥匙身份。"
         rejected ->
             nfcRejectedHint.ifBlank {
-                "已读取 BandKey 卡，但卡片内容不属于本机。"
-            }.let { "$it · 未加入本机授权列表" }
+                "卡片内容不属于本机"
+            }.let { "$it · 未加入授权列表" }
         failed ->
-            nfcNotice.ifBlank { "请重新贴卡，或检查卡片是否支持 NDEF。" }
+            nfcNotice.ifBlank { "请重新贴卡，或确认卡片支持 NDEF。" }
         activeKey == null ->
-            "绑定一张实体卡，作为这台电脑的本地备用钥匙。"
+            "绑定一张实体卡，作为本机备用钥匙。"
         !paired ->
-            "NFC 钥匙已绑定，但解锁电脑前仍需完成一次设备配对。"
+            "钥匙已绑定，解锁前仍需完成一次设备配对。"
         else ->
-            "轻触实体钥匙即可解锁电脑，卡片内容不会离开手机。"
+            "贴卡即可发起解锁，卡片内容不会离开手机。"
     }
     val dialState = when {
         unavailable -> NfcDialState.UNAVAILABLE
@@ -2033,30 +2091,37 @@ private fun NfcUnlockHome(
         else -> NfcDialState.READY
     }
     val dialLabel = when (dialState) {
-        NfcDialState.UNBOUND -> "NO KEY"
-        NfcDialState.READY -> "NFC READY"
-        NfcDialState.SCANNING -> if (confirming) "CONFIRM" else "SCANNING"
-        NfcDialState.VERIFYING -> if (writing) "WRITING" else "VERIFYING"
-        NfcDialState.REJECTED -> "NOT BOUND"
-        NfcDialState.UNAVAILABLE -> "UNAVAILABLE"
+        NfcDialState.UNBOUND -> "未绑定"
+        NfcDialState.READY -> "等待贴卡"
+        NfcDialState.SCANNING -> if (confirming) "确认覆盖" else "等待贴卡"
+        NfcDialState.VERIFYING -> if (writing) "正在写入" else "验证中"
+        NfcDialState.REJECTED -> "验证失败"
+        NfcDialState.UNAVAILABLE -> "NFC 不可用"
     }
     val tone = when {
+        nfcAvailability == NfcAvailability.UNSUPPORTED -> Bk.Coral
         rejected || failed -> Bk.Coral
+        nfcAvailability == NfcAvailability.DISABLED -> Bk.Amber
         scanning || writing || confirming || verifying || busy -> Bk.Amber
-        activeKey != null && paired && !unavailable -> Bk.Mint
-        else -> Bk.Dim
+        !paired -> Bk.Iris
+        !pcStatus.checked -> Bk.Amber
+        activeKey == null -> Bk.Dim
+        pcStatus.online -> Bk.Good
+        else -> Bk.Coral
     }
-    val statusText = when {
-        nfcAvailability == NfcAvailability.UNSUPPORTED -> "NO RADIO"
-        nfcAvailability == NfcAvailability.DISABLED -> "NFC OFF"
-        rejected -> "DENIED"
-        failed -> "ERROR"
-        scanning -> "SCANNING"
-        confirming -> "CONFIRM"
-        writing || verifying || busy -> "VERIFY"
-        activeKey == null -> "NO KEY"
-        paired -> "NFC READY"
-        else -> "PAIR FIRST"
+    val headerStatus = when {
+        nfcAvailability == NfcAvailability.UNSUPPORTED -> "NFC 不可用"
+        nfcAvailability == NfcAvailability.DISABLED -> "NFC 已关闭"
+        rejected -> "验证失败"
+        failed -> "读取失败"
+        scanning -> "扫描中"
+        confirming -> "等待确认"
+        writing || verifying || busy -> "验证中"
+        !paired -> "待配对"
+        activeKey == null -> "未绑定"
+        !pcStatus.checked -> "连接中"
+        pcStatus.online -> "电脑在线"
+        else -> "电脑离线"
     }
     val primaryText = when {
         nfcAvailability == NfcAvailability.UNSUPPORTED -> "NFC 不可用"
@@ -2089,7 +2154,7 @@ private fun NfcUnlockHome(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val dialSize = minOf(maxWidth * 0.64f, 228.dp)
+        val dialSize = minOf(maxWidth * 0.58f, 200.dp)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -2097,16 +2162,9 @@ private fun NfcUnlockHome(
         ) {
             Spacer(Modifier.height(12.dp))
             BrandHeader(
-                statusText = statusText,
+                statusText = headerStatus,
                 tone = tone,
                 pulsing = scanning || writing || confirming || verifying || busy
-            )
-            Spacer(Modifier.height(12.dp))
-            SegmentedControl(
-                options = listOf("蓝牙 LE", "NFC 钥匙"),
-                selectedIndex = 1,
-                onSelect = { index -> if (index == 0) onChannelChange("phone") },
-                modifier = Modifier.fillMaxWidth()
             )
 
             Column(
@@ -2114,21 +2172,13 @@ private fun NfcUnlockHome(
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
             ) {
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    text = "${greeting()}，${deviceName.ifBlank { "我的手机" }}",
-                    color = Bk.Muted,
-                    fontSize = 11.sp,
-                    letterSpacing = 0.4.sp
-                )
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(16.dp))
                 Text(
                     text = heading,
                     color = Bk.Text,
                     fontSize = 27.sp,
                     lineHeight = 32.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.1.sp
+                    fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -2138,7 +2188,7 @@ private fun NfcUnlockHome(
                     lineHeight = 17.sp
                 )
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
@@ -2149,7 +2199,7 @@ private fun NfcUnlockHome(
                         modifier = Modifier.size(dialSize)
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
 
                 StatusRail(
                     items = listOf(
@@ -2161,49 +2211,44 @@ private fun NfcUnlockHome(
                                 NfcAvailability.DISABLED -> "已关闭"
                                 NfcAvailability.UNSUPPORTED -> "不可用"
                             },
-                            meta = "NFC READER",
                             tone = when (nfcAvailability) {
                                 NfcAvailability.READY ->
-                                    if (scanning) Bk.Amber else Bk.Mint
+                                    if (scanning) Bk.Amber else Bk.Good
                                 NfcAvailability.DISABLED -> Bk.Amber
                                 NfcAvailability.UNSUPPORTED -> Bk.Coral
                             },
-                            pulsing = scanning
+                            pulsing = scanning,
+                            glyph = BkGlyph.NFC
                         ),
                         RailItem(
                             label = "NFC 钥匙",
                             value = activeKey?.hint ?: "未绑定",
-                            meta = activeKey?.name ?: "等待绑定",
+                            meta = activeKey?.name ?: "",
                             tone = when {
                                 rejected || failed -> Bk.Coral
                                 activeKey != null -> Bk.Iris
                                 else -> Bk.Dim
-                            }
+                            },
+                            glyph = BkGlyph.KEY
                         ),
                         RailItem(
                             label = "Windows 凭据",
                             value = if (credentialReady) "已保存" else "待确认",
-                            meta = "仅存于电脑",
-                            tone = if (credentialReady) Bk.Mint else Bk.Amber,
-                            pulsing = !credentialReady
+                            tone = if (credentialReady) Bk.Good else Bk.Amber,
+                            pulsing = !credentialReady,
+                            glyph = BkGlyph.KEY
                         )
                     )
                 )
 
-                Spacer(Modifier.height(18.dp))
-                SectionLabel(
-                    text = "NFC ACTIVITY",
-                    trailing = if (lastReceipt != null) "RECEIPT" else "LOCAL"
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = lastReceipt?.let {
-                        "上次解锁 ${formatShortTime(it.at)} · ${it.channel}"
-                    } ?: "卡片只在手机本地读取，电脑只接收签名解锁请求",
-                    color = if (lastReceipt != null) Bk.Muted else Bk.Dim,
-                    fontSize = 10.sp,
-                    lineHeight = 15.sp
-                )
+                if (lastReceipt != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "上次解锁 ${formatClockTime(lastReceipt.at)} · ${lastReceipt.channel}",
+                        color = Bk.Dim,
+                        fontSize = 10.sp
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 if (nfcNotice.isNotBlank()) {
                     StatusNote(
@@ -2211,7 +2256,7 @@ private fun NfcUnlockHome(
                         tone = when {
                             rejected || failed -> Bk.Coral
                             scanning || writing || verifying || busy -> Bk.Amber
-                            activeKey != null -> Bk.Mint
+                            activeKey != null -> Bk.Good
                             else -> Bk.Muted
                         },
                         glyph = when {
@@ -2303,33 +2348,24 @@ private fun DevicesScreen(
     ) {
         Spacer(Modifier.height(12.dp))
         BrandHeader(
-            statusText = if (paired) "01 DEVICE" else "NO DEVICE",
-            tone = if (paired) Bk.Mint else Bk.Iris,
+            statusText = if (paired) "已配对" else "待配对",
+            tone = if (paired) Bk.Good else Bk.Iris,
             pulsing = false
         )
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 22.dp),
+                .padding(top = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "授权设备",
-                    color = Bk.Text,
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = "AUTHORIZED DEVICES",
-                    color = Bk.Mint,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.8.sp
-                )
-            }
+            Text(
+                text = "授权设备",
+                color = Bk.Text,
+                fontSize = 25.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
             IconAction(
                 glyph = BkGlyph.PLUS,
                 onClick = onPair,
@@ -2342,52 +2378,51 @@ private fun DevicesScreen(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(top = 18.dp)
+                .padding(top = 16.dp)
         ) {
-            TechCard(modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.Bottom) {
+            TechCard(
+                modifier = Modifier.fillMaxWidth(),
+                padding = 14.dp
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (paired) "01" else "00",
-                            color = if (paired) Bk.Mint else Bk.Dim,
-                            fontSize = 38.sp,
-                            lineHeight = 40.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Text(
-                            text = "台设备可解锁本机",
+                            text = "可解锁设备",
                             color = Bk.Muted,
                             fontSize = 10.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (paired) "1 台" else "0 台",
+                            color = if (paired) Bk.Good else Bk.Dim,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = "LAST SYNC",
-                            color = Bk.Dim,
-                            fontSize = 8.sp,
-                            letterSpacing = 1.2.sp
+                            text = "上次配对",
+                            color = Bk.Muted,
+                            fontSize = 10.sp
                         )
-                        Spacer(Modifier.height(3.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = if (pairedAt > 0) formatShortTime(pairedAt) else "--:--",
+                            text = if (pairedAt > 0) formatShortTime(pairedAt) else "尚未配对",
                             color = Bk.Text,
                             fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = if (pairedAt > 0) {
+                                FontFamily.Monospace
+                            } else {
+                                FontFamily.Default
+                            }
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "仅显示本机当前配对设备，不伪造多设备列表。",
-                    color = Bk.Dim,
-                    fontSize = 9.sp
-                )
             }
 
             Spacer(Modifier.height(14.dp))
             SectionLabel(
-                text = "NFC KEYS",
+                text = "NFC 钥匙",
                 trailing = "${nfcKeys.size}/${NfcKeyStore.MAX_KEYS}"
             )
             Spacer(Modifier.height(8.dp))
@@ -2409,7 +2444,7 @@ private fun DevicesScreen(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "卡片只保存随机令牌，原文不会离开手机。",
+                                text = "为本机写入一张实体卡作为备用钥匙。",
                                 color = Bk.Muted,
                                 fontSize = 9.sp,
                                 lineHeight = 14.sp
@@ -2456,7 +2491,7 @@ private fun DevicesScreen(
             Spacer(Modifier.height(8.dp))
             StatusNote(
                 text = when (nfcAvailability) {
-                    NfcAvailability.READY -> "NFC 由手机读取；电脑只接收已签名的解锁请求。"
+                    NfcAvailability.READY -> "NFC 由手机本地读取，电脑只接收签名请求。"
                     NfcAvailability.DISABLED -> "系统 NFC 已关闭，绑定前需要先开启。"
                     NfcAvailability.UNSUPPORTED -> "当前手机没有 NFC 读卡硬件。"
                 },
@@ -2472,7 +2507,7 @@ private fun DevicesScreen(
             )
 
             Spacer(Modifier.height(18.dp))
-            SectionLabel(text = "DEVICE DETAILS", trailing = "LOCAL")
+            SectionLabel(text = "设备详情")
             Spacer(Modifier.height(10.dp))
             if (paired) {
                 DeviceRow(
@@ -2485,8 +2520,8 @@ private fun DevicesScreen(
                 SettingCard(
                     title = "设备凭据",
                     subtitle = "配对记录由 Android Keystore 加密保存",
-                    statusText = "VERIFIED",
-                    statusTone = Bk.Mint
+                    statusText = "已验证",
+                    statusTone = Bk.Good
                 ) {
                     InfoRow(
                         label = "配对时间",
@@ -2511,7 +2546,7 @@ private fun DevicesScreen(
                     )
                 }
                 Spacer(Modifier.height(18.dp))
-                SectionLabel(text = "ACCESS POLICY", trailing = "LOCAL ONLY")
+                SectionLabel(text = "访问策略")
                 Spacer(Modifier.height(8.dp))
                 StatusNote(
                     text = "删除设备后，其私钥立即失效，无法再解锁这台电脑。",
@@ -2551,7 +2586,7 @@ private fun DevicesScreen(
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        text = "完成一次配对后，这台手机才会出现在授权设备中。",
+                        text = "完成一次配对后，这台手机即可解锁电脑。",
                         color = Bk.Muted,
                         fontSize = 10.sp,
                         lineHeight = 15.sp
@@ -2627,10 +2662,9 @@ private fun NfcKeyRow(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = "TOKEN SHA-256",
+                text = "仅保存在本机",
                 color = Bk.Dim,
-                fontSize = 8.sp,
-                letterSpacing = 0.8.sp
+                fontSize = 9.sp
             )
         }
     }
@@ -2638,6 +2672,8 @@ private fun NfcKeyRow(
 
 @Composable
 private fun SettingsScreen(
+    theme: BkTheme,
+    onThemeChange: (BkTheme) -> Unit,
     mode: String,
     serverUrl: String,
     deviceName: String,
@@ -2713,7 +2749,7 @@ private fun SettingsScreen(
                         } else {
                             "发现 v${result.latestVersion}，但 Release 缺少 APK 或校验文件。"
                         }
-                        updateMessageTone = if (canInstall) Bk.Mint else Bk.Amber
+                        updateMessageTone = if (canInstall) Bk.Good else Bk.Amber
                     } else {
                         updateMessage = "当前 v${result.currentVersion} 已是官方稳定版。"
                         updateMessageTone = Bk.Muted
@@ -2744,14 +2780,14 @@ private fun SettingsScreen(
                         }
                         downloadedApk = apk
                         updateMessage = "下载完成，APK 已通过 SHA-256 校验。"
-                        updateMessageTone = Bk.Mint
+                        updateMessageTone = Bk.Good
                         updateDownloading = false
                     }
 
                     val launched = UpdateManager.installApk(context, apk)
                     if (launched) {
                         updateMessage = "已交给系统安装器，请按系统提示完成覆盖安装。"
-                        updateMessageTone = Bk.Mint
+                        updateMessageTone = Bk.Good
                     } else {
                         updateMessage = "请允许 BandKey 安装未知应用，返回后再次点击安装。"
                         updateMessageTone = Bk.Amber
@@ -2774,27 +2810,23 @@ private fun SettingsScreen(
         Spacer(Modifier.height(12.dp))
         BrandHeader(
             statusText = when {
-                pcStatus.online -> "ONLINE"
-                mode == "ble" -> "BLE FIRST"
-                else -> "LAN MODE"
+                pcStatus.online -> "电脑在线"
+                mode == "ble" -> "蓝牙优先"
+                else -> "局域网优先"
             },
-            tone = if (mode == "ble") Bk.Mint else Bk.Iris,
+            tone = when {
+                pcStatus.online -> Bk.Good
+                mode == "ble" -> Bk.Mint
+                else -> Bk.Iris
+            },
             pulsing = false
         )
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(16.dp))
         Text(
-            text = "连接与安全",
+            text = "设置",
             color = Bk.Text,
             fontSize = 25.sp,
             fontWeight = FontWeight.Bold
-        )
-        Spacer(Modifier.height(3.dp))
-        Text(
-            text = "CONNECTION / SECURITY",
-            color = Bk.Mint,
-            fontSize = 8.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.7.sp
         )
 
         Column(
@@ -2803,7 +2835,21 @@ private fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(top = 18.dp)
         ) {
-            SectionLabel(text = "TRANSPORT", trailing = "PREFERRED")
+            SectionLabel(text = "外观")
+            Spacer(Modifier.height(8.dp))
+            SettingCard(
+                title = "界面风格"
+            ) {
+                SegmentedControl(
+                    options = BkTheme.values().map { it.title },
+                    selectedIndex = theme.ordinal,
+                    onSelect = { index -> onThemeChange(BkTheme.values()[index]) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+
+            SectionLabel(text = "连接方式")
             Spacer(Modifier.height(8.dp))
             SegmentedControl(
                 options = listOf("蓝牙优先", "局域网"),
@@ -2813,13 +2859,13 @@ private fun SettingsScreen(
                 },
                 modifier = Modifier.fillMaxWidth()
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
             SettingCard(
                 title = "蓝牙 LE",
-                subtitle = "自动扫描电脑广播，失败时回退局域网 TCP。",
+                subtitle = "失败时自动回退局域网。",
                 statusText = if (mode == "ble") "优先" else "备用",
-                statusTone = if (mode == "ble") Bk.Mint else Bk.Muted
+                statusTone = if (mode == "ble") Bk.Good else Bk.Muted
             ) {
                 InfoRow(label = "设备发现", value = "BandKey 广播 / 自动扫描")
                 InfoRow(label = "失败回退", value = "TCP 47321", mono = true)
@@ -2833,7 +2879,7 @@ private fun SettingsScreen(
             Spacer(Modifier.height(12.dp))
             SettingCard(
                 title = "服务地址",
-                subtitle = "用于局域网回退和 WebSocket 调试。",
+                subtitle = "局域网回退与 WebSocket 调试。",
                 statusText = if (mode == "wifi") "当前" else "备用",
                 statusTone = if (mode == "wifi") Bk.Iris else Bk.Muted
             ) {
@@ -2843,7 +2889,6 @@ private fun SettingsScreen(
                     label = "WebSocket 地址",
                     placeholder = "ws://电脑IP:23234/bandkey",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    trailingText = "EDIT",
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(10.dp))
@@ -2857,9 +2902,7 @@ private fun SettingsScreen(
             Spacer(Modifier.height(12.dp))
             SettingCard(
                 title = "设备名称",
-                subtitle = "下次配对时显示在电脑托盘与配对弹窗中。",
-                statusText = "LOCAL",
-                statusTone = Bk.Iris
+                subtitle = "显示在电脑托盘与配对弹窗。"
             ) {
                 TechTextField(
                     value = deviceName,
@@ -2871,38 +2914,32 @@ private fun SettingsScreen(
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(18.dp))
+            SectionLabel(text = "NFC 自动解锁")
+            Spacer(Modifier.height(8.dp))
             SettingCard(
-                title = "息屏 NFC 自动解锁",
-                subtitle = "亮屏锁屏或息屏时贴卡；息屏触发取决于系统 NFC 策略。",
-                statusText = if (nfcAutoUnlock) "ARMED" else "OFF",
-                statusTone = if (nfcAutoUnlock) Bk.Mint else Bk.Muted
+                title = "自动解锁",
+                subtitle = "贴卡后直接验签，息屏能力由系统决定。",
+                statusText = if (nfcAutoUnlock) "已开启" else "已关闭",
+                statusTone = if (nfcAutoUnlock) Bk.Good else Bk.Muted
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "自动请求电脑解锁",
-                            color = Bk.Text,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = "识别卡片后直接验签；亮屏锁屏时无需打开 App，息屏能力由系统决定。",
-                            color = Bk.Muted,
-                            fontSize = 10.sp,
-                            lineHeight = 15.sp
-                        )
-                    }
+                    Text(
+                        text = "自动请求电脑解锁",
+                        color = Bk.Text,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
                     Spacer(Modifier.width(12.dp))
                     Switch(
                         checked = nfcAutoUnlock,
                         onCheckedChange = onNfcAutoUnlockChange,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Bk.Background,
+                            checkedThumbColor = Bk.AccentInk,
                             checkedTrackColor = Bk.Mint,
                             uncheckedThumbColor = Bk.Muted,
                             uncheckedTrackColor = Bk.Surface2,
@@ -2914,7 +2951,7 @@ private fun SettingsScreen(
                 InfoRow(
                     label = "已绑定 NFC 钥匙",
                     value = "$nfcKeysCount / ${NfcKeyStore.MAX_KEYS}",
-                    valueColor = if (nfcKeysCount > 0) Bk.Mint else Bk.Amber
+                    valueColor = if (nfcKeysCount > 0) Bk.Good else Bk.Amber
                 )
                 InfoRow(
                     label = "系统 NFC",
@@ -2924,7 +2961,7 @@ private fun SettingsScreen(
                         NfcAvailability.UNSUPPORTED -> "不支持"
                     },
                     valueColor = when (nfcAvailability) {
-                        NfcAvailability.READY -> Bk.Mint
+                        NfcAvailability.READY -> Bk.Good
                         NfcAvailability.DISABLED -> Bk.Amber
                         NfcAvailability.UNSUPPORTED -> Bk.Coral
                     }
@@ -2932,7 +2969,7 @@ private fun SettingsScreen(
                 InfoRow(
                     label = "系统分发",
                     value = "NDEF 优先 / TECH 兜底",
-                    valueColor = Bk.Mint
+                    valueColor = Bk.Good
                 )
                 InfoRow(
                     label = "NFC 启动权限",
@@ -2945,7 +2982,7 @@ private fun SettingsScreen(
                     valueColor = when {
                         !nfcTagIntentState.nfcAvailable -> Bk.Coral
                         !nfcTagIntentState.preferenceSupported -> Bk.Muted
-                        nfcTagIntentState.allowed -> Bk.Mint
+                        nfcTagIntentState.allowed -> Bk.Good
                         else -> Bk.Coral
                     }
                 )
@@ -2954,7 +2991,7 @@ private fun SettingsScreen(
                     value = nfcLastEvent?.let {
                         SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(it.at))
                     } ?: "未收到",
-                    valueColor = if (nfcLastEvent == null) Bk.Amber else Bk.Mint
+                    valueColor = if (nfcLastEvent == null) Bk.Amber else Bk.Good
                 )
                 InfoRow(
                     label = "生效场景",
@@ -3087,12 +3124,12 @@ private fun SettingsScreen(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(18.dp))
+            SectionLabel(text = "桌面小组件")
+            Spacer(Modifier.height(8.dp))
             SettingCard(
-                title = "桌面小组件",
-                subtitle = "无需打开应用，在桌面查看状态并一键解锁。",
-                statusText = "WIDGET",
-                statusTone = Bk.Iris
+                title = "桌面卡片",
+                subtitle = "在桌面查看状态并一键解锁。"
             ) {
                 InfoRow(
                     label = "组件尺寸",
@@ -3107,7 +3144,7 @@ private fun SettingsScreen(
                     InfoRow(
                         label = "小米桌面",
                         value = "专属 2 × 2 卡片",
-                        valueColor = Bk.Mint
+                        valueColor = Bk.Good
                     )
                     InfoRow(
                         label = "小米小部件中心",
@@ -3195,34 +3232,36 @@ private fun SettingsScreen(
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(18.dp))
+            SectionLabel(text = "安全")
+            Spacer(Modifier.height(8.dp))
             SettingCard(
                 title = "安全参数",
-                subtitle = "配对私钥只保存在本机 Keystore 中。",
-                statusText = "VERIFIED",
-                statusTone = Bk.Mint
+                subtitle = "私钥仅存于本机 Keystore。",
+                statusText = "已验证",
+                statusTone = Bk.Good
             ) {
                 InfoRow(label = "签名算法", value = "ECDSA P-256", mono = true)
-                InfoRow(label = "私钥存储", value = "ANDROID KEYSTORE", mono = true)
-                InfoRow(label = "反重放", value = "NONCE + TIMESTAMP", mono = true)
+                InfoRow(label = "私钥存储", value = "Android Keystore", mono = true)
+                InfoRow(label = "反重放", value = "随机数 + 时间戳")
                 InfoRow(
                     label = "配对状态",
                     value = if (paired) "已绑定" else "未绑定",
-                    valueColor = if (paired) Bk.Mint else Bk.Amber
+                    valueColor = if (paired) Bk.Good else Bk.Amber
                 )
             }
 
             Spacer(Modifier.height(12.dp))
             SettingCard(
                 title = "Windows 凭据",
-                subtitle = "由电脑端解锁组件负责保存与提交。",
+                subtitle = "由电脑端保存与提交。",
                 statusText = if (credentialReady) "已保存" else "待确认",
-                statusTone = if (credentialReady) Bk.Mint else Bk.Amber
+                statusTone = if (credentialReady) Bk.Good else Bk.Amber
             ) {
                 InfoRow(
                     label = "存放位置",
                     value = "电脑本机 · DPAPI",
-                    valueColor = Bk.Mint
+                    valueColor = Bk.Good
                 )
                 InfoRow(label = "手机保存", value = "否")
                 StatusNote(
@@ -3232,25 +3271,27 @@ private fun SettingsScreen(
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(18.dp))
+            SectionLabel(text = "更新")
+            Spacer(Modifier.height(8.dp))
             val hasUpdate = checkedUpdate?.hasUpdate == true
             val canInstallUpdate = hasUpdate &&
                 checkedUpdate?.apkUrl != null &&
                 checkedUpdate?.checksumsUrl != null
             SettingCard(
                 title = "软件更新",
-                subtitle = "从官方 GitHub Release 检查稳定版，安装前校验 SHA-256。",
+                subtitle = "从 GitHub Release 检查，安装前校验 SHA-256。",
                 statusText = when {
-                    updateDownloading -> "DOWNLOAD"
-                    updateBusy -> "CHECKING"
-                    hasUpdate -> "NEW"
-                    checkedUpdate != null -> "LATEST"
-                    else -> "READY"
+                    updateDownloading -> "下载中"
+                    updateBusy -> "检查中"
+                    hasUpdate -> "有新版本"
+                    checkedUpdate != null -> "已是最新"
+                    else -> "未检查"
                 },
                 statusTone = when {
                     updateDownloading -> Bk.Iris
                     updateBusy -> Bk.Amber
-                    hasUpdate -> Bk.Mint
+                    hasUpdate -> Bk.Good
                     checkedUpdate != null -> Bk.Muted
                     else -> Bk.Iris
                 }
@@ -3263,7 +3304,7 @@ private fun SettingsScreen(
                 InfoRow(
                     label = "官方最新版",
                     value = checkedUpdate?.let { "v${it.latestVersion}" } ?: "待检查",
-                    valueColor = if (hasUpdate) Bk.Mint else Bk.Muted,
+                    valueColor = if (hasUpdate) Bk.Good else Bk.Muted,
                     mono = true
                 )
                 InfoRow(label = "发布渠道", value = "GitHub Releases")
@@ -3271,7 +3312,7 @@ private fun SettingsScreen(
                 InfoRow(
                     label = "完整性校验",
                     value = "SHA-256",
-                    valueColor = Bk.Mint,
+                    valueColor = Bk.Good,
                     mono = true
                 )
 
@@ -3288,17 +3329,14 @@ private fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth(updateProgress.coerceIn(0, 100) / 100f)
                                 .fillMaxHeight()
-                                .background(
-                                    Brush.horizontalGradient(listOf(Bk.Mint, Bk.Iris))
-                                )
+                                .background(Bk.Mint)
                         )
                     }
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        text = "DOWNLOADING · ${updateProgress.coerceIn(0, 100)}%",
+                        text = "下载中 · ${updateProgress.coerceIn(0, 100)}%",
                         color = Bk.Dim,
-                        fontSize = 8.sp,
-                        letterSpacing = 0.9.sp
+                        fontSize = 9.sp
                     )
                 }
 
@@ -3320,7 +3358,7 @@ private fun SettingsScreen(
                             downloadedApk != null -> "安装 v${checkedUpdate?.latestVersion}"
                             else -> "下载并安装 v${checkedUpdate?.latestVersion}"
                         },
-                        secondaryText = "APK · SHA-256 VERIFIED",
+                        secondaryText = "APK · SHA-256 校验",
                         enabled = !updateBusy,
                         busy = updateDownloading,
                         glyph = BkGlyph.REFRESH,
@@ -3357,12 +3395,12 @@ private fun SettingsScreen(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(18.dp))
+            SectionLabel(text = "关于")
+            Spacer(Modifier.height(8.dp))
             SettingCard(
                 title = "仓库与文档",
-                subtitle = "查看源码、使用说明、发布记录和问题反馈。",
-                statusText = "GITHUB",
-                statusTone = Bk.Iris
+                subtitle = "源码、文档与问题反馈。"
             ) {
                 InfoRow(
                     label = "项目仓库",
@@ -3407,7 +3445,7 @@ private fun SettingsScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 StatusNote(
-                    text = "侧载 APK 由 GitHub Release 分发；更新不会静默安装，始终由你确认系统安装器。",
+                    text = "更新不会静默安装，始终由系统安装器确认。",
                     tone = Bk.Dim,
                     glyph = BkGlyph.LINK
                 )
@@ -3442,27 +3480,26 @@ private fun BrandHeader(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        GlyphBadge(
-            glyph = BkGlyph.SHIELD,
-            tone = Bk.Mint,
-            size = 38.dp
-        )
-        Spacer(Modifier.width(10.dp))
-        Column {
-            Text(
-                text = "BANDKEY",
-                color = Bk.Mint,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.3.sp
-            )
-            Text(
-                text = "信任仪表",
-                color = Bk.Text,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Bk.Mint),
+            contentAlignment = Alignment.Center
+        ) {
+            BkIcon(
+                glyph = BkGlyph.SHIELD,
+                tint = Bk.AccentInk,
+                modifier = Modifier.size(19.dp)
             )
         }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = "BandKey",
+            color = Bk.Text,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
+        )
         Spacer(Modifier.weight(1f))
         StatusPill(
             text = statusText,
@@ -3513,14 +3550,10 @@ private fun PairingOverlay(
                 .imePadding()
                 .navigationBarsPadding()
                 .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Bk.Surface2, Bk.Surface, Bk.Background2)
-                    )
-                )
+                .background(Bk.Surface2)
                 .border(
                     1.dp,
-                    Bk.LineStrong,
+                    Bk.Line,
                     RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                 )
         ) {
@@ -3547,21 +3580,13 @@ private fun PairingOverlay(
                     tint = Bk.Muted
                 )
                 Spacer(Modifier.weight(1f))
-                Text(
-                    text = "PAIRING / 02",
-                    color = Bk.Mint,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.8.sp
-                )
-                Spacer(Modifier.weight(1f))
                 StatusPill(
                     text = when {
-                        busy && pairingId == null -> "REQUEST"
-                        pairingId != null -> "PIN READY"
-                        else -> "WAITING"
+                        busy && pairingId == null -> "请求中"
+                        pairingId != null -> "PIN 已就绪"
+                        else -> "等待中"
                     },
-                    tone = if (pairingId != null) Bk.Mint else Bk.Amber,
+                    tone = if (pairingId != null) Bk.Good else Bk.Amber,
                     pulsing = busy
                 )
             }
@@ -3582,7 +3607,7 @@ private fun PairingOverlay(
                 )
                 Spacer(Modifier.height(5.dp))
                 Text(
-                    text = "在电脑托盘点按配对，读取 6 位 PIN 后输入到下方。",
+                    text = "在电脑托盘点按配对，输入其中的 6 位 PIN。",
                     color = Bk.Muted,
                     fontSize = 11.sp,
                     lineHeight = 17.sp
@@ -3616,7 +3641,7 @@ private fun PairingOverlay(
                         }
                         StatusPill(
                             text = if (pairingId != null) "已发送" else "建立中",
-                            tone = if (pairingId != null) Bk.Mint else Bk.Amber,
+                            tone = if (pairingId != null) Bk.Good else Bk.Amber,
                             pulsing = busy
                         )
                     }
@@ -3631,7 +3656,7 @@ private fun PairingOverlay(
                     },
                     tone = when {
                         pairError != null -> Bk.Coral
-                        pairingId != null -> Bk.Mint
+                        pairingId != null -> Bk.Good
                         else -> Bk.Amber
                     },
                     glyph = when {
@@ -3679,7 +3704,7 @@ private fun PairingOverlay(
                                     onCheckedChange = onFingerprintConfirmedChange,
                                     enabled = pairingId != null && !busy,
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Bk.Background,
+                                        checkedThumbColor = Bk.AccentInk,
                                         checkedTrackColor = Bk.Mint,
                                         uncheckedThumbColor = Bk.Muted,
                                         uncheckedTrackColor = Bk.Surface2,
@@ -3692,7 +3717,7 @@ private fun PairingOverlay(
                 }
 
                 Spacer(Modifier.height(18.dp))
-                SectionLabel(text = "配对 PIN", trailing = "6 DIGITS")
+                SectionLabel(text = "配对 PIN", trailing = "6 位数字")
                 Spacer(Modifier.height(9.dp))
                 OtpInput(
                     value = pinInput,
@@ -3709,7 +3734,7 @@ private fun PairingOverlay(
                 Spacer(Modifier.height(18.dp))
                 TechCard(modifier = Modifier.fillMaxWidth(), padding = 12.dp) {
                     StatusNote(
-                        text = "PIN 只对本次配对有效。电脑端会同时显示设备名称，确认无误后再提交。",
+                        text = "PIN 仅对本次配对有效，请在电脑托盘核对设备名称。",
                         tone = Bk.Muted,
                         glyph = BkGlyph.SHIELD
                     )
@@ -3729,7 +3754,7 @@ private fun PairingOverlay(
                         busy -> "正在确认…"
                         else -> "确认配对"
                     },
-                    secondaryText = "配对后本机可解锁电脑",
+                    secondaryText = "配对后可解锁电脑",
                     enabled = pinInput.length == 6 &&
                         pairingId != null &&
                         fingerprintConfirmed &&
@@ -3741,7 +3766,7 @@ private fun PairingOverlay(
                 )
                 Spacer(Modifier.height(8.dp))
                 SecondaryAction(
-                    text = "没有收到？重新发送配对请求",
+                    text = "重新发送配对请求",
                     onClick = onResend,
                     enabled = !busy,
                     tone = Bk.Muted,
@@ -3772,14 +3797,7 @@ private fun ErrorOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "ERROR / RECOVERY",
-                    color = Bk.Coral,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.8.sp,
-                    modifier = Modifier.weight(1f)
-                )
+                Spacer(Modifier.weight(1f))
                 IconAction(
                     glyph = BkGlyph.CLOSE,
                     onClick = onDismiss,
@@ -3797,7 +3815,7 @@ private fun ErrorOverlay(
                 GlyphBadge(
                     glyph = BkGlyph.ALERT,
                     tone = Bk.Amber,
-                    size = 72.dp
+                    size = 56.dp
                 )
                 Spacer(Modifier.height(22.dp))
                 Text(
@@ -3831,14 +3849,13 @@ private fun ErrorOverlay(
                 }
                 if (error.code.isNotBlank()) {
                     Spacer(Modifier.height(16.dp))
-                    SectionLabel(text = "DIAGNOSTIC", trailing = error.code)
+                    SectionLabel(text = "诊断信息", trailing = error.code)
                 }
                 Spacer(Modifier.height(18.dp))
             }
 
             PrimaryAction(
                 text = "重新尝试",
-                secondaryText = "重新发起解锁请求",
                 enabled = true,
                 glyph = BkGlyph.REFRESH,
                 onClick = onRetry,
@@ -3875,14 +3892,7 @@ private fun SuccessOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "SUCCESS / 06",
-                    color = Bk.Mint,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.8.sp,
-                    modifier = Modifier.weight(1f)
-                )
+                Spacer(Modifier.weight(1f))
                 IconAction(
                     glyph = BkGlyph.CLOSE,
                     onClick = onDone,
@@ -3897,12 +3907,12 @@ private fun SuccessOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Spacer(Modifier.height(24.dp))
-                SuccessRing(modifier = Modifier.size(210.dp))
+                SuccessRing(modifier = Modifier.size(170.dp))
                 Spacer(Modifier.height(22.dp))
                 Text(
                     text = "已解锁",
                     color = Bk.Text,
-                    fontSize = 28.sp,
+                    fontSize = 27.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(5.dp))
@@ -3930,7 +3940,7 @@ private fun SuccessOverlay(
                     InfoRow(
                         label = "验证",
                         value = "ECDSA P-256 · OK",
-                        valueColor = Bk.Mint,
+                        valueColor = Bk.Good,
                         mono = true
                     )
                 }
@@ -3945,7 +3955,6 @@ private fun SuccessOverlay(
 
             PrimaryAction(
                 text = "完成",
-                secondaryText = "返回解锁主页",
                 enabled = true,
                 glyph = BkGlyph.CHECK,
                 onClick = onDone,
@@ -3977,14 +3986,7 @@ private fun SubmittedOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "SUBMITTED / 06",
-                    color = Bk.Amber,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.8.sp,
-                    modifier = Modifier.weight(1f)
-                )
+                Spacer(Modifier.weight(1f))
                 IconAction(
                     glyph = BkGlyph.CLOSE,
                     onClick = onDone,
@@ -4002,19 +4004,19 @@ private fun SubmittedOverlay(
                 GlyphBadge(
                     glyph = BkGlyph.LINK,
                     tone = Bk.Amber,
-                    size = 96.dp
+                    size = 64.dp
                 )
                 Spacer(Modifier.height(22.dp))
                 Text(
                     text = "已提交解锁请求",
                     color = Bk.Text,
-                    fontSize = 26.sp,
+                    fontSize = 25.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Windows 尚未返回最终登录结果。电脑可能正在进入桌面，也可能仍在锁屏。",
+                    text = "Windows 尚未返回最终登录结果，电脑可能正在进入桌面。",
                     color = Bk.Muted,
                     fontSize = 11.sp,
                     lineHeight = 17.sp,
@@ -4043,9 +4045,8 @@ private fun SubmittedOverlay(
                     )
                     InfoRow(
                         label = "状态",
-                        value = "ACCEPTED / SUBMITTED",
-                        valueColor = Bk.Amber,
-                        mono = true
+                        value = "已提交",
+                        valueColor = Bk.Amber
                     )
                 }
                 Spacer(Modifier.height(16.dp))
@@ -4067,7 +4068,6 @@ private fun SubmittedOverlay(
 
             PrimaryAction(
                 text = if (busy) "正在查询…" else "刷新最终状态",
-                secondaryText = "查询 Windows 登录结果",
                 enabled = !busy,
                 busy = busy,
                 glyph = BkGlyph.REFRESH,
@@ -4195,7 +4195,7 @@ private fun NfcKeyNameOverlay(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "名称只保存在本机，用于区分不同的实体卡。",
+                text = "仅保存在本机，用于区分实体卡。",
                 color = Bk.Muted,
                 fontSize = 10.sp,
                 lineHeight = 16.sp,
@@ -4577,9 +4577,9 @@ private fun pcStatusSummary(status: PcStatus): String = when {
 private fun targetLabel(serverUrl: String, mode: String): String {
     val host = hostFromUrl(serverUrl)
     return if (host.isNullOrBlank() || mode == "ble") {
-        "BANDKEY PC"
+        "BandKey 电脑"
     } else {
-        host.uppercase(Locale.getDefault())
+        host
     }
 }
 
@@ -4593,18 +4593,11 @@ private fun shortDeviceId(deviceId: String): String {
     return "${deviceId.take(10)}…${deviceId.takeLast(6)}"
 }
 
-private fun greeting(): String {
-    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-    return when {
-        hour in 5..10 -> "早上好"
-        hour in 11..13 -> "中午好"
-        hour in 14..17 -> "下午好"
-        else -> "晚上好"
-    }
-}
-
 private fun formatFullTime(epochMillis: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(epochMillis))
+
+private fun formatClockTime(epochMillis: Long): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(epochMillis))
 
 private fun formatShortTime(epochMillis: Long): String =
     SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(epochMillis))

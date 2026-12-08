@@ -14,7 +14,7 @@
     </style>
 
     <style name="Theme.BandKey.Action" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/bandkey_background</item>
+        <item name="android:windowBackground">@color/bandkey_surface</item>
         <item name="android:windowIsTranslucent">false</item>
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowAnimationStyle">@null</item>

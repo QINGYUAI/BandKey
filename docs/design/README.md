@@ -5,9 +5,14 @@
 本文保存“信任仪表”设计方向、页面清单、关键组件和 1.6–1.8 的落地记录。设计板 HTML
 和截图用于视觉验收；实际行为、权限和厂商限制以使用文档和代码为准。
 
+> 2026-12 起，界面从“圆盘式信任仪表”调整为“扁平信任仪表盘”，三套主题保留。
+> 下文 1.6–1.8 的圆盘组件记录作为历史保留，当前实现见“扁平化改版”。
+
 ## 文件
 
 - `design-board.html`：完整设计板，可直接在浏览器中打开。
+- `ui-redesign-preview.html`：三主题交互预览，可切换“晨雾·清晰”“夜航·克制”“蓝图·精密”。
+- `ui-redesign-day.png`、`ui-redesign-night.png`、`ui-redesign-blueprint-final.png`：三套主题设计图。
 - `nfc-unlock.html`：NFC 轻触解锁双端状态设计板，支持 `?view=` 导出单个界面。
 - `shots/hero.png`：Android 主页面、配对、设备列表。
 - `shots/phones.png`：设置、错误恢复、解锁成功。
@@ -16,6 +21,52 @@
 - `shots/nfc-unlock.png`：NFC 解锁完整设计板。
 - `shots/nfc-android.png`：Android NFC 六种状态总览。
 - `shots/nfc-windows.png`：Windows NFC 状态与控制中心总览。
+- `verify-flat/android-*.png`：扁平化改版 Android 主页、设备、设置与配对浮层验收图。
+- `verify-flat/windows-*.png`：扁平化改版 Windows 控制中心三主题与配对弹窗验收图。
+
+## 扁平化改版（v1.9.1）
+
+### 设计方向
+
+- 屏幕底色使用 surface，卡片使用 surface-alt，唯一强调色为 accent；成功、等待、错误保留
+  good / warning / danger 语义色，不再增加装饰色。
+- 删除渐变、发光、霓虹描边、装饰圆盘和全大写英文小标题；层级由标题、一行说明和分组卡片承担。
+- 圆角规范：卡片 16–18dp、按钮 15–16dp、输入框 12–13dp、胶囊 999；Windows 对应 12–16px。
+- 三套主题保留：晨雾·清晰、夜航·克制（默认）、蓝图·精密；两端分别保存在本机。
+
+### Android
+
+- 解锁主页改为“品牌栏 + 状态胶囊 + 电脑卡 + 三段状态清单 + NFC 磁贴 + 固定主按钮”；
+  去掉大表盘和顶部分段控件，主操作固定在拇指区。
+- 设备页用紧凑摘要卡替代巨型计数；设置页统一中文小节（外观、连接方式、NFC 自动解锁、
+  桌面小组件、安全、更新、关于），保留 NFC 诊断、厂商权限、更新检查和解除配对等全部入口。
+- 配对、错误、成功、提交、命名、覆盖和解绑浮层改为纯色扁平表面；PIN 输入、倒计时、
+  错误恢复步骤和回执字段全部保留。
+- 小组件四种尺寸与快捷反馈页同步扁平色板和圆角，保留全部 PendingIntent、RemoteViews ID
+  与三主题资源后缀。
+
+### Windows
+
+- `TechForm`、`TechCard`、`TechStatusPill`、`TechActionButton` 改为扁平外观：窗口 Surface、
+  卡片 SurfaceAlt、1px 边框，删除标题栏霓虹短线；标题栏改为盾牌 + BandKey + 窗口名。
+- 控制中心改为：服务状态与版本、大标题和一行说明、3/3 就绪卡、“实时状态”三列遥测、
+  “配对新设备”主操作、“快捷管理”2×2 网格和页脚链接；保留 2 秒轮询与全部入口。
+- 配对、凭据、设备、更新弹窗与 NFC 说明统一中文小标题和扁平按钮；PIN、倒计时、密码验证、
+  设备撤销和更新校验逻辑不变。
+- 圆角绘制修复：WinForms 自绘控件在圆角外侧或透明子控件区域会露出未绘制的黑色。
+  新增 `TechDraw.FillBackdrop`，在所有自绘圆角控件（卡片、按钮、字段、胶囊、进度条、
+  PIN 面板、列表、NFC 状态条）绘制前先铺满父级表面色，`TechCard.OnPaintBackground`
+  同样处理；三类主题的全部截图均不再出现黑色边角。
+
+### 验证
+
+- Android：`compileDebugKotlin`、`lintDebug`、`assembleDebug` 通过；安装到
+  Pixel 8 Pro API 34 模拟器（emulator-5556），验证三主题、主页、设备、设置、NFC
+  与配对浮层。
+- Windows：`dotnet build -c Debug` 与 `-c Release` 通过；以 `--control-center` 和
+  `--preview-pairing`、`--preview-credential`、`--preview-devices`、`--preview-update`
+  截图验证三主题控制中心和四个弹窗；对全部截图做纯黑像素扫描，结果为零。
+- 验收图见 `verify-flat/android-*.png` 与 `verify-flat/windows-*.png`。
 
 ## 设计方向：信任仪表（Trust Instrument）
 
@@ -86,11 +137,12 @@
 
 ## 已确认的设计决策
 
-1. 保留深色“信任仪表”方向，不另做浅色 / 银灰硬件风。
-2. 主信号色采用薄荷绿 `#63F2CF`，身份色采用紫色 `#8C7BFF`。
-3. Android 采用解锁 / 设备 / 设置三 Tab 信息架构。
-4. Windows 托盘双击打开控制中心，右键菜单作为快捷入口。
-5. 解锁成功页保留时间、通道和结果回执；主页突出当前是否可解锁。
+1. 保留“信任仪表”信息结构，并提供三套可切换外观：晨雾·清晰、夜航·克制、蓝图·精密；夜航作为默认主题。
+2. 晨雾采用浅灰绿 `#E8EFEB` 与深绿 `#18745A`，夜航采用石墨色 `#0C1317` 与薄荷绿 `#62DDBD`，蓝图采用深靛蓝 `#111A2B` 与浅蓝紫 `#A5BDFF`；成功、等待、错误保留清楚的语义色。
+3. Android 在“设置”页切换主题，小组件与快捷反馈页同步跟随；Windows 在托盘右键菜单切换。两端分别保存在本机，不进行跨设备同步。
+4. Android 采用解锁 / 设备 / 设置三 Tab 信息架构。
+5. Windows 托盘双击打开控制中心，右键菜单作为快捷入口。
+6. 解锁成功页保留时间、通道和结果回执；主页突出当前是否可解锁。
 
 ## Android 落地状态（v1.6.0）
 
@@ -148,6 +200,14 @@ Windows 验收截图：
 - `verify/windows-pairing.png`：配对 PIN 弹窗（预览数据）
 - `verify/windows-credential.png`：Windows 解锁凭据弹窗
 - `verify/windows-devices.png`：已授权设备窗口（预览数据）
+- `verify/windows-theme-dawn.png`、`verify/windows-theme-night.png`、`verify/windows-theme-blueprint.png`：控制中心三主题验收
+
+三主题与扩展入口验收截图：
+
+- `verify/theme-current-main.png`：Android 当前主题主页
+- `verify/theme-dawn-settings.png`、`verify/theme-blueprint-settings.png`：Android 晨雾与蓝图主题设置页
+- `verify/widget-dawn-home.png`、`verify/widget-night-home.png`、`verify/widget-blueprint-home.png`：桌面小组件三主题
+- `verify/quick-dawn.png`、`verify/quick-night.png`、`verify/quick-blueprint.png`：快捷反馈页三主题
 
 ## NFC 解锁（v1.7.0）
 
@@ -215,6 +275,7 @@ Windows 验收截图：
 ### Android 小组件
 
 - 新增标准 `AppWidgetProvider`，支持迷你、紧凑、标准、横向四种尺寸布局。
+- 小组件与快捷反馈页读取 Android 设置中的本机主题选择，背景、主按钮、状态色和系统栏同步切换。
 - 根据实际格子尺寸切换内容密度；高度不足时隐藏次要状态和按钮。
 - 提供“一键解锁”“打开应用”“NFC 自动：开/关”三个入口。
 - 一键解锁通过透明 `QuickUnlockActivity` 执行，避免占用桌面广播的短生命周期。
