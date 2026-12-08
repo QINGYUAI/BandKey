@@ -285,7 +285,7 @@ CP 在非登录场景收到 `AUTO_UNLOCK` 时先回 `AUTO_UNLOCK_ACK`，再回
 
 如果系统拒绝保存的 Windows 密码，CP 回写 `PASSWORD_FAILED`。服务进入 `credentialRejected` 状态，停止后续自动解锁，直到用户在托盘重新保存并验证密码。
 
-`UNLOCK_READY` / `AUTO_UNLOCK` 只在 CP 处于 `CPUS_LOGON` / `CPUS_UNLOCK_WORKSTATION` 时投递；未上报场景的旧版 CP 按旧行为兼容放行。`UNLOCK_READY` 只表示“已配对且凭据可用”或“当前处于 90 秒投递窗口”，不代表电脑一定处于锁屏状态；真正的解锁仍要求手机对每次请求做私钥签名。
+`AUTO_UNLOCK` 只在 CP 处于 `CPUS_LOGON` / `CPUS_UNLOCK_WORKSTATION` 时投递；非登录场景下 `UNLOCK_READY` 广播为 `false`，服务端也会在投递前取消请求并以 `not_login_scenario` 结束。未上报场景的旧版 CP 按旧行为兼容放行。`UNLOCK_READY` 只表示“已配对且凭据可用”或“当前处于 90 秒投递窗口”，不代表电脑一定处于锁屏状态；真正的解锁仍要求手机对每次请求做私钥签名。
 
 ## 错误响应
 
@@ -342,7 +342,7 @@ BANDKEY_DISCOVER
 
 | 方向 | 消息 | 说明 |
 | --- | --- | --- |
-| 服务 → CP | `UNLOCK_READY:true` / `UNLOCK_READY:false` | 凭据与配对状态变化时广播；仅登录/解锁场景 |
+| 服务 → CP | `UNLOCK_READY:true` / `UNLOCK_READY:false` | 凭据与配对状态变化时广播；非登录场景固定为 `false` |
 | CP → 服务 | `CP_SCENARIO:<cpus>` | 连接后首行上报使用场景；`1`（`CPUS_LOGON`）、`2`（`CPUS_UNLOCK_WORKSTATION`）允许自动解锁，其余拒绝；未上报的旧版 CP 兼容放行 |
 | 服务 → CP | `AUTO_UNLOCK:<requestId>` | 投递一次自动解锁请求；仅登录/解锁场景 |
 | CP → 服务 | `AUTO_UNLOCK_ACK:<requestId>` | 确认收到请求并触发登录界面刷新 |

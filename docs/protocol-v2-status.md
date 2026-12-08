@@ -106,7 +106,8 @@ accepted -> submitted -> succeeded
 - `submitted`：CP 已完成凭据序列化并交给 Windows。
 - `succeeded`：CP 的 `ReportResult` 返回成功。
 - `failed`：CP 返回失败，`error` 可能为 `credential_invalid`、`logon_failure`、
-  `credential_unreadable`、`component_error`、`component_disconnected`、`outcome_timeout`。
+  `credential_unreadable`、`component_error`、`component_disconnected`、
+  `not_login_scenario`、`outcome_timeout`。
 - `unknown`：服务重启或请求记录已过期，手机应提示重新发起。
 
 手机轮询超时只能显示“已提交，等待 Windows 完成登录”，不能提前展示“已解锁”。
@@ -139,6 +140,7 @@ CP 同时把最终结果原子写入 `C:\ProgramData\BandKey\outcomes\<requestId
 
 | 方向 | 消息 | 说明 |
 | --- | --- | --- |
+| CP → 服务 | `CP_SCENARIO:<cpus>` | 连接后首行上报使用场景；`1`（`CPUS_LOGON`）、`2`（`CPUS_UNLOCK_WORKSTATION`）允许自动解锁，其余拒绝；未上报的旧版 CP 兼容放行 |
 | 服务 → CP | `AUTO_UNLOCK:<requestId>` | 投递一次自动解锁请求 |
 | CP → 服务 | `AUTO_UNLOCK_ACK:<requestId>` | 已收到请求并触发登录界面刷新 |
 | CP → 服务 | `AUTO_UNLOCK_SUBMITTED:<requestId>` | 凭据已完成序列化并提交 |
@@ -147,6 +149,10 @@ CP 同时把最终结果原子写入 `C:\ProgramData\BandKey\outcomes\<requestId
 | CP → 服务 | `UNLOCK_RESULT:<requestId>:logon_failure` | 其他登录失败 |
 | CP → 服务 | `UNLOCK_RESULT:<requestId>:credential_unreadable` | 无法读取 DPAPI 凭据 |
 | CP → 服务 | `UNLOCK_RESULT:<requestId>:component_error` | 组件初始化失败 |
+| CP → 服务 | `UNLOCK_RESULT:<requestId>:not_login_scenario` | CP 侧场景兜底拒绝，不读取或提交凭据 |
+
+服务端在投递前发现场景已不是登录/解锁时会自行取消请求，以
+`not_login_scenario` 结束，不再发送 `AUTO_UNLOCK`。
 
 最终结果除了通过管道发送，还会写入上述结果文件；文件内容是 `success` 或失败
 错误码。服务端读取成功后删除文件，避免服务重启后把旧结果误用于新的请求。
