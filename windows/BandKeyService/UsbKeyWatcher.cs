@@ -45,11 +45,13 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
     private readonly HashSet<string> _present = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _consumed = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _firstSeen = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _discoveredRound = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, UsbVolume> _volumesById = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Task<UsbKeyProbeResult>> _probes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _probeStarted = new(StringComparer.OrdinalIgnoreCase);
 
     private Task? _loopTask;
+    private long _round;
     private bool _started;
     private bool _disposed;
 
@@ -171,6 +173,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
             _present.Clear();
             _consumed.Clear();
             _firstSeen.Clear();
+            _discoveredRound.Clear();
             _volumesById.Clear();
             _probes.Clear();
             _probeStarted.Clear();
@@ -258,6 +261,9 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         var removed = new List<string>();
         lock (_gate)
         {
+            // 同一轮枚举中首次出现的卷共享一个 round；触发时据此消费同轮其他卷。
+            _round++;
+            var currentRound = _round;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var volume in volumes)
             {
@@ -271,6 +277,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
                 if (_present.Add(volume.VolumeGuid))
                 {
                     _firstSeen[volume.VolumeGuid] = now;
+                    _discoveredRound[volume.VolumeGuid] = currentRound;
                 }
             }
 
@@ -448,6 +455,9 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
                             _outcomes.MarkAccepted(requestId);
                             _activity.RecordUsb(key.Name);
                             _keys.Touch(key.KeyId, now);
+
+                            // 同一轮首次出现的其他卷一并消费，慢探测晚到也不能再叠加请求。
+                            ConsumeRound(outcome.Id);
                             logs.Add($"[usb] triggered key={ShortKeyId(key.KeyId)} volume={outcome.Id} request={requestId}");
                         }
                         else
@@ -506,6 +516,37 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 一次触发后消费同一轮首次出现的其他卷，避免慢探测晚到后再次叠加请求。
+    /// 只影响同一 round；之后新插入的卷仍可正常触发。
+    /// </summary>
+    private void ConsumeRound(string triggerId)
+    {
+        lock (_gate)
+        {
+            if (!_discoveredRound.TryGetValue(triggerId, out var round))
+            {
+                ConsumeLocked(triggerId);
+                return;
+            }
+
+            foreach (var pair in _discoveredRound)
+            {
+                if (pair.Value != round ||
+                    !_present.Contains(pair.Key) ||
+                    _consumed.Contains(pair.Key))
+                {
+                    continue;
+                }
+
+                _consumed.Add(pair.Key);
+                _firstSeen.Remove(pair.Key);
+                _probes.Remove(pair.Key);
+                _probeStarted.Remove(pair.Key);
+            }
+        }
+    }
+
     private void ConsumeLocked(string id)
     {
         _consumed.Add(id);
@@ -518,6 +559,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         _present.Remove(id);
         _consumed.Remove(id);
         _firstSeen.Remove(id);
+        _discoveredRound.Remove(id);
         _volumesById.Remove(id);
         _probes.Remove(id);
         _probeStarted.Remove(id);

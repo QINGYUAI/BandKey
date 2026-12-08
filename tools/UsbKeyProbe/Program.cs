@@ -711,6 +711,77 @@ Run("watcher-multiple", () => {
     DisposeWatcher(watcher);
 });
 
+Run("watcher-multiple-delayed", () => {
+    var guidA = VolumeGuid(311);
+    var guidB = VolumeGuid(312);
+    var recordA = MakeRecord(HexId(311), guidA);
+    var recordB = MakeRecord(HexId(312), guidB);
+    var store = StoreWith(recordA, recordB);
+    var source = new MutableVolumeSource(guidA, NewVolumeRoot());
+    source.Attach(guidB, NewVolumeRoot());
+    var bStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var bGate = new TaskCompletionSource<UsbKeyProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var probe = new FakeProbe(volume =>
+    {
+        if (string.Equals(volume.VolumeGuid, guidA, StringComparison.OrdinalIgnoreCase))
+        {
+            return UsbKeyProbeResult.Matched(recordA);
+        }
+
+        bStarted.TrySetResult(true);
+        return bGate.Task.GetAwaiter().GetResult();
+    });
+    var auto = new AutoUnlockState(() => true);
+    var watcher = NewWatcher(
+        source, probe, store, auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider());
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+
+    TickUntil(watcher, () => requests >= 1);
+    Assert(requests == 1, "first same-round trigger " + requests);
+    Assert(bStarted.Task.Wait(TimeSpan.FromSeconds(5)), "second probe did not start");
+    auto.TryAcknowledge(auto.PendingAutoUnlockRequestId!.Value);
+
+    bGate.TrySetResult(UsbKeyProbeResult.Matched(recordB));
+    for (var i = 0; i < 8; i++)
+    {
+        Tick(watcher);
+        Thread.Yield();
+    }
+
+    Assert(requests == 1, "delayed same-round volume stacked " + requests);
+    Assert(store.FindByKeyId(HexId(312))!.LastUsedAt is null, "delayed volume touched");
+    DisposeWatcher(watcher);
+});
+
+Run("watcher-later-round-triggers", () => {
+    var guidA = VolumeGuid(321);
+    var guidB = VolumeGuid(322);
+    var recordA = MakeRecord(HexId(321), guidA);
+    var recordB = MakeRecord(HexId(322), guidB);
+    var store = StoreWith(recordA, recordB);
+    var source = new MutableVolumeSource(guidA, NewVolumeRoot());
+    var probe = new FakeProbe(volume => UsbKeyProbeResult.Matched(
+        string.Equals(volume.VolumeGuid, guidA, StringComparison.OrdinalIgnoreCase) ? recordA : recordB));
+    var auto = new AutoUnlockState(() => true);
+    var watcher = NewWatcher(
+        source, probe, store, auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider());
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+
+    TickUntil(watcher, () => requests >= 1);
+    Assert(requests == 1, "first insertion " + requests);
+    auto.TryAcknowledge(auto.PendingAutoUnlockRequestId!.Value);
+
+    source.Attach(guidB, NewVolumeRoot());
+    TickUntil(watcher, () => requests >= 2);
+    Assert(requests == 2, "later round did not trigger " + requests);
+    auto.TryAcknowledge(auto.PendingAutoUnlockRequestId!.Value);
+    DisposeWatcher(watcher);
+});
+
 Run("watcher-transient-retry", () => {
     var record = MakeRecord(HexId(310), VolumeGuid(310));
     var calls = 0;
