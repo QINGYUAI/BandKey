@@ -119,10 +119,11 @@ public static class MessageRouter
                     var credentialSet = context.Credentials.IsUsable;
                     var credentialRejected = context.AutoUnlock.CredentialRejected;
                     var providerConnected = context.Pipes.IsCredentialProviderConnected;
+                    var scenarioActive = context.Pipes.IsUnlockScenarioActive;
                     var ready = paired
                                 && (context.DevMode || credentialSet)
                                 && !credentialRejected
-                                && (context.DevMode || providerConnected);
+                                && scenarioActive;
 
                     return Ok(MessageTypes.StatusResult, new StatusResponse(
                         MessageTypes.ProtocolVersion,
@@ -134,7 +135,7 @@ public static class MessageRouter
                         credentialSet,
                         credentialRejected,
                         providerConnected,
-                        providerConnected,
+                        scenarioActive,
                         ready,
                         DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
                 }
@@ -166,7 +167,7 @@ public static class MessageRouter
                                 "保存的 Windows 密码已被系统拒绝，请在电脑托盘重新设置");
                         }
 
-                        if (!context.Pipes.IsCredentialProviderConnected)
+                        if (!context.Pipes.IsUnlockScenarioActive)
                         {
                             return Error("computer_not_locked", "电脑当前未锁定或解锁组件未就绪");
                         }

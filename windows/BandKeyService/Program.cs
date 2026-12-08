@@ -27,6 +27,13 @@ ServiceLog.Write($"[security] server identity fingerprint: {serverIdentity.Finge
 var store = new DeviceStore(options.ConfigFile);
 store.Load();
 
+var usbKeys = new UsbKeyStore(Path.Combine(dataDir, "usb-keys.json"));
+usbKeys.Load();
+IUsbVolumeSource volumes = options.DevMode && !string.IsNullOrWhiteSpace(options.UsbTestRoot)
+    ? new TestUsbVolumeSource(options.UsbTestRoot)
+    : new WindowsUsbVolumeSource();
+var enrollment = new UsbKeyEnrollment(volumes, usbKeys);
+
 var legacyPinFile = Path.Combine(dataDir, "last_pairing_pin.txt");
 try
 {
@@ -41,12 +48,23 @@ var pairing = new PairingManager(options.PairPin, serverIdentity);
 var verifier = new UnlockVerifier(store);
 var credentials = new CredentialStore(dataDir);
 var autoUnlock = new AutoUnlockState(() =>
-    store.Devices.Count > 0 && (options.DevMode || credentials.IsUsable));
+    (store.Devices.Count > 0 || usbKeys.Count > 0)
+    && (options.DevMode || credentials.IsUsable));
 var activity = new UnlockActivityState();
 var outcomes = new UnlockOutcomeStore(Path.Combine(dataDir, "outcomes"));
 outcomes.ClearJournal();
 var pipes = new PipeServer(
-    store, pairing, autoUnlock, credentials, activity, outcomes, options.DevMode, options.PipeSuffix);
+    store,
+    pairing,
+    autoUnlock,
+    credentials,
+    activity,
+    outcomes,
+    usbKeys,
+    enrollment,
+    volumes,
+    options.DevMode,
+    options.PipeSuffix);
 var router = new RouterContext(
     store,
     pairing,
@@ -61,6 +79,18 @@ var router = new RouterContext(
 pipes.SetRpcHandler(text => MessageRouter.Handle(text, router, "tray"));
 var lan = new LanListener(router, options.LanTcpPort, options.LanUdpPort);
 pipes.SetLanListener(lan);
+// 开发模式放宽凭据检查，保持与 AutoUnlockState 的 baseReady 一致。
+var watcher = new UsbKeyWatcher(
+    volumes,
+    enrollment,
+    usbKeys,
+    autoUnlock,
+    pipes,
+    () => options.DevMode || credentials.IsUsable,
+    activity,
+    outcomes);
+watcher.Start();
+pipes.SetUsbWatcher(watcher);
 pipes.Start();
 lan.Start();
 
@@ -75,6 +105,15 @@ var app = builder.Build();
 
 app.Lifetime.ApplicationStopping.Register(() =>
 {
+    try
+    {
+        watcher.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+    catch
+    {
+        // 停止阶段不阻塞服务退出
+    }
+
     try
     {
         pipes.DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -261,11 +300,12 @@ static void MapDevelopmentEndpoints(
             credentialSet = credentials.IsUsable,
             credentialRejected = autoUnlock.CredentialRejected,
             pairedCount = store.Devices.Count,
+            usbKeyCount = pipes.UsbKeyCount,
             credentialProviderConnected = pipes.IsCredentialProviderConnected,
             pcName = Environment.MachineName,
             serverVersion = typeof(MessageTypes).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
             protocolVersion = MessageTypes.ProtocolVersion,
-            isLocked = pipes.IsCredentialProviderConnected,
+            isLocked = pipes.IsUnlockScenarioActive,
             lanTcpListening = lan.TcpListening,
             lanUdpListening = lan.UdpListening,
             lanTcpPort = lan.TcpPort,

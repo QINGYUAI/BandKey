@@ -13,7 +13,7 @@ namespace BandKeyService;
 ///   查询状态、管理设备和转发 BLE RPC。
 /// - BandKeyUnlock：旧版单向通知管道，保留兼容，避免升级后解锁链路中断。
 /// </summary>
-public sealed class PipeServer : IAsyncDisposable
+public sealed class PipeServer : IAsyncDisposable, IUnlockScenarioGate
 {
     public const string CpPipeName = "BandKeyPipe";
     public const string TrayPipeName = "BandKeyTrayPipe";
@@ -27,6 +27,9 @@ public sealed class PipeServer : IAsyncDisposable
     private readonly CredentialStore _credentials;
     private readonly UnlockActivityState _activity;
     private readonly UnlockOutcomeStore _outcomes;
+    private readonly UsbKeyStore _usbKeys;
+    private readonly UsbKeyEnrollment _enrollment;
+    private readonly IUsbVolumeSource _volumes;
     private readonly bool _devMode;
     private readonly string _cpPipeName;
     private readonly string _trayPipeName;
@@ -38,11 +41,14 @@ public sealed class PipeServer : IAsyncDisposable
         NetworkGuard.MaxTrayConnections);
     private readonly List<NamedPipeServerStream> _legacyClients = new();
     private CpConnection? _cpConnection;
+    private UsbKeyWatcher? _usbWatcher;
     private Task? _cpLoop;
     private Task? _trayLoop;
     private Task? _legacyLoop;
     private Func<string, string>? _rpcHandler;
     private LanListener? _lan;
+    // 场景门禁会被 watcher 在持有自身锁时读取，因此保持无锁快照。
+    private volatile bool _cpConnected;
 
     public PipeServer(
         DeviceStore store,
@@ -51,6 +57,9 @@ public sealed class PipeServer : IAsyncDisposable
         CredentialStore credentials,
         UnlockActivityState activity,
         UnlockOutcomeStore outcomes,
+        UsbKeyStore usbKeys,
+        UsbKeyEnrollment enrollment,
+        IUsbVolumeSource volumes,
         bool devMode = false,
         string? pipeSuffix = null)
     {
@@ -60,6 +69,9 @@ public sealed class PipeServer : IAsyncDisposable
         _credentials = credentials;
         _activity = activity;
         _outcomes = outcomes;
+        _usbKeys = usbKeys;
+        _enrollment = enrollment;
+        _volumes = volumes;
         _devMode = devMode;
         var suffix = string.IsNullOrWhiteSpace(pipeSuffix) ? "" : pipeSuffix.Trim();
         _cpPipeName = CpPipeName + suffix;
@@ -72,6 +84,16 @@ public sealed class PipeServer : IAsyncDisposable
     public void SetRpcHandler(Func<string, string> handler) => _rpcHandler = handler;
 
     public void SetLanListener(LanListener lan) => _lan = lan;
+
+    public void SetUsbWatcher(UsbKeyWatcher watcher) => _usbWatcher = watcher;
+
+    public int UsbKeyCount => _usbKeys.Count;
+
+    /// <summary>
+    /// 登录场景门禁占位实现（Task 7 会用 CP_SCENARIO 收紧）：
+    /// 开发模式视为已处于可解锁场景，生产模式要求凭据提供程序已连接。
+    /// </summary>
+    public bool IsUnlockScenarioActive => _devMode || _cpConnected;
 
     public bool IsCredentialProviderConnected
     {
@@ -142,6 +164,8 @@ public sealed class PipeServer : IAsyncDisposable
                     _cpConnection = connection;
                 }
 
+                _cpConnected = true;
+
                 ServiceLog.Write("[pipe] credential provider connected");
                 SendToCp($"UNLOCK_READY:{(_state.UnlockReady ? "true" : "false")}");
 
@@ -210,6 +234,7 @@ public sealed class PipeServer : IAsyncDisposable
 
                 if (wasCurrent)
                 {
+                    _cpConnected = false;
                     _state.CancelPendingAutoUnlock();
                     _outcomes.MarkDisconnected("component_disconnected");
 
@@ -279,12 +304,19 @@ public sealed class PipeServer : IAsyncDisposable
             return connection is not null;
         }
 
+        var cleared = false;
         lock (_gate)
         {
             if (ReferenceEquals(_cpConnection, connection))
             {
                 _cpConnection = null;
+                cleared = true;
             }
+        }
+
+        if (cleared)
+        {
+            _cpConnected = false;
         }
 
         connection.Dispose();
@@ -594,6 +626,191 @@ public sealed class PipeServer : IAsyncDisposable
                     break;
                 }
 
+                case "LIST_USB_KEYS":
+                    await WriteTrayJsonAsync(writer, new
+                    {
+                        @event = "USB_KEYS",
+                        keys = ListUsbKeys()
+                    }).ConfigureAwait(false);
+                    break;
+
+                case "CHECK_USB_KEY":
+                {
+                    var driveRoot = root.TryGetProperty("driveRoot", out var driveElement)
+                        ? driveElement.GetString()
+                        : null;
+                    if (string.IsNullOrWhiteSpace(driveRoot))
+                    {
+                        await WriteTrayErrorAsync(writer, "invalid_request", "缺少 driveRoot")
+                            .ConfigureAwait(false);
+                        break;
+                    }
+
+                    var result = _enrollment.Check(driveRoot);
+                    await WriteTrayJsonAsync(writer, new
+                    {
+                        @event = "USB_KEY_CHECK",
+                        ok = result.Ok,
+                        bound = result.Bound,
+                        keyId = result.KeyId,
+                        name = result.Name,
+                        hasTokenFile = result.HasTokenFile,
+                        driveLetter = result.DriveLetter,
+                        volumeLabel = result.VolumeLabel,
+                        error = result.Error
+                    }).ConfigureAwait(false);
+                    break;
+                }
+
+                case "REGISTER_USB_KEY":
+                {
+                    var driveRoot = root.TryGetProperty("driveRoot", out var driveElement)
+                        ? driveElement.GetString()
+                        : null;
+                    if (string.IsNullOrWhiteSpace(driveRoot))
+                    {
+                        await WriteTrayErrorAsync(writer, "invalid_request", "缺少 driveRoot")
+                            .ConfigureAwait(false);
+                        break;
+                    }
+
+                    var name = root.TryGetProperty("name", out var nameElement)
+                        ? nameElement.GetString()
+                        : null;
+                    var volume = FindUsbVolumeByRoot(driveRoot);
+                    var replaced = volume is not null
+                                   && _usbKeys.FindByVolume(volume.VolumeGuid) is not null;
+
+                    UsbKeyRegisterResult result;
+                    try
+                    {
+                        result = _enrollment.Register(driveRoot, name ?? "");
+                    }
+                    catch (Exception ex)
+                    {
+                        ServiceLog.Write($"[usb] register failed: {ex.Message}");
+                        await WriteTrayJsonAsync(writer, new
+                        {
+                            @event = "USB_KEY_REGISTERED",
+                            success = false,
+                            error = "write_failed",
+                            key = (object?)null
+                        }).ConfigureAwait(false);
+                        break;
+                    }
+
+                    if (result.Key is null)
+                    {
+                        await WriteTrayJsonAsync(writer, new
+                        {
+                            @event = "USB_KEY_REGISTERED",
+                            success = false,
+                            error = result.Error ?? "register_failed",
+                            key = (object?)null
+                        }).ConfigureAwait(false);
+                        break;
+                    }
+
+                    var key = result.Key;
+                    ServiceLog.Write(
+                        $"[usb] {(replaced ? "replaced" : "enrolled")} key={ShortKeyId(key.KeyId)} " +
+                        $"volume={key.VolumeGuid} diskSerialBound={(key.DiskSerialBound ? "true" : "false")}");
+                    _state.NotifyBaseStateChanged();
+
+                    var currentVolume = volume
+                                        ?? FindUsbVolumeByGuid(SafeEnumerateVolumes(), key.VolumeGuid);
+                    await WriteTrayJsonAsync(writer, new
+                    {
+                        @event = "USB_KEY_REGISTERED",
+                        success = true,
+                        error = "",
+                        key = BuildRegisteredUsbKey(key, currentVolume)
+                    }).ConfigureAwait(false);
+                    break;
+                }
+
+                case "DELETE_USB_KEY":
+                {
+                    var keyId = root.TryGetProperty("keyId", out var idElement)
+                        ? idElement.GetString()
+                        : null;
+                    if (string.IsNullOrWhiteSpace(keyId))
+                    {
+                        await WriteTrayErrorAsync(writer, "invalid_request", "缺少 keyId")
+                            .ConfigureAwait(false);
+                        break;
+                    }
+
+                    bool removed;
+                    try
+                    {
+                        removed = _usbKeys.Remove(keyId);
+                    }
+                    catch (Exception ex)
+                    {
+                        ServiceLog.Write($"[usb] delete key failed: {ex.Message}");
+                        await WriteTrayJsonAsync(writer, new
+                        {
+                            @event = "USB_KEY_DELETED",
+                            success = false,
+                            error = "write_failed"
+                        }).ConfigureAwait(false);
+                        break;
+                    }
+
+                    if (removed)
+                    {
+                        ServiceLog.Write($"[usb] removed key={ShortKeyId(keyId)}");
+                        _state.NotifyBaseStateChanged();
+                    }
+
+                    await WriteTrayJsonAsync(writer, new
+                    {
+                        @event = "USB_KEY_DELETED",
+                        success = removed,
+                        error = removed ? "" : "not_found"
+                    }).ConfigureAwait(false);
+                    break;
+                }
+
+                case "USB_TEST_REPLUG":
+                {
+                    var watcher = _usbWatcher;
+                    if (!_devMode || watcher is null || !watcher.SupportsReplugTest)
+                    {
+                        await WriteTrayJsonAsync(writer, new
+                        {
+                            @event = "USB_TEST_REPLUG_RESULT",
+                            success = false,
+                            error = "not_available"
+                        }).ConfigureAwait(false);
+                        break;
+                    }
+
+                    try
+                    {
+                        await watcher.ReplugAsync().ConfigureAwait(false);
+                        await WriteTrayJsonAsync(writer, new
+                        {
+                            @event = "USB_TEST_REPLUG_RESULT",
+                            success = true,
+                            error = ""
+                        }).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        ServiceLog.Write($"[usb] replug test failed: {ex.Message}");
+                        await WriteTrayJsonAsync(writer, new
+                        {
+                            @event = "USB_TEST_REPLUG_RESULT",
+                            success = false,
+                            error = "replug_failed"
+                        }).ConfigureAwait(false);
+                    }
+
+                    break;
+                }
+
                 case "RPC":
                 {
                     var request = root.TryGetProperty("request", out var requestElement)
@@ -668,11 +885,12 @@ public sealed class PipeServer : IAsyncDisposable
             credentialSet = _credentials.IsUsable,
             credentialRejected = _state.CredentialRejected,
             pairedCount = _store.Devices.Count,
+            usbKeyCount = _usbKeys.Count,
             credentialProviderConnected = IsCredentialProviderConnected,
             pcName = Environment.MachineName,
             serverVersion = typeof(PipeServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
             protocolVersion = MessageTypes.ProtocolVersion,
-            isLocked = IsCredentialProviderConnected,
+            isLocked = IsUnlockScenarioActive,
             lanTcpListening = _lan?.TcpListening ?? false,
             lanUdpListening = _lan?.UdpListening ?? false,
             lanTcpPort = _lan?.TcpPort ?? LanListener.DefaultTcpPort,
@@ -683,6 +901,91 @@ public sealed class PipeServer : IAsyncDisposable
             devMode = _devMode
         };
     }
+
+    /// <summary>
+    /// 托盘列表项：盘符和在位状态在响应时按卷 GUID 实时匹配，存储中不保留过期盘符。
+    /// </summary>
+    private object[] ListUsbKeys()
+    {
+        var volumes = SafeEnumerateVolumes();
+        return _usbKeys.Keys
+            .Select(record => BuildUsbKeyItem(record, FindUsbVolumeByGuid(volumes, record.VolumeGuid)))
+            .ToArray();
+    }
+
+    private static object BuildUsbKeyItem(UsbKeyRecord record, UsbVolume? volume)
+    {
+        return new
+        {
+            keyId = record.KeyId,
+            name = record.Name,
+            volumeLabel = record.VolumeLabel,
+            driveLetter = GetDriveLetter(volume),
+            present = volume is not null,
+            diskSerialBound = record.DiskSerialBound,
+            createdAt = record.CreatedAt,
+            lastUsedAt = record.LastUsedAt
+        };
+    }
+
+    private static object BuildRegisteredUsbKey(UsbKeyRecord record, UsbVolume? volume)
+    {
+        return new
+        {
+            keyId = record.KeyId,
+            name = record.Name,
+            volumeLabel = record.VolumeLabel,
+            driveLetter = GetDriveLetter(volume),
+            present = volume is not null,
+            diskSerialBound = record.DiskSerialBound,
+            createdAt = record.CreatedAt,
+            lastUsedAt = record.LastUsedAt,
+            volumeSerial = record.VolumeSerial
+        };
+    }
+
+    private static string? GetDriveLetter(UsbVolume? volume)
+    {
+        return volume?.RootPath.TrimEnd(
+            Path.DirectorySeparatorChar,
+            Path.AltDirectorySeparatorChar);
+    }
+
+    private IReadOnlyList<UsbVolume> SafeEnumerateVolumes()
+    {
+        try
+        {
+            return _volumes.Enumerate();
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Write($"[usb] volume enumerate failed: {ex.Message}");
+            return Array.Empty<UsbVolume>();
+        }
+    }
+
+    private static UsbVolume? FindUsbVolumeByGuid(IReadOnlyList<UsbVolume> volumes, string volumeGuid)
+    {
+        return volumes.FirstOrDefault(volume => string.Equals(
+            volume.VolumeGuid,
+            volumeGuid,
+            StringComparison.OrdinalIgnoreCase));
+    }
+
+    private UsbVolume? FindUsbVolumeByRoot(string driveRoot)
+    {
+        try
+        {
+            return _volumes.FindByRoot(driveRoot);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string ShortKeyId(string keyId) =>
+        keyId.Length <= 8 ? keyId : keyId[..8];
 
     private async Task HandleSaveCredentialAsync(
         StreamWriter writer,
@@ -836,6 +1139,7 @@ public sealed class PipeServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _cts.Cancel();
+        _cpConnected = false;
         lock (_gate)
         {
             _cpConnection?.Dispose();
