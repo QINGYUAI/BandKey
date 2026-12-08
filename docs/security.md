@@ -144,7 +144,7 @@ Windows 或域策略拒绝该密码后，服务会标记 `credentialRejected` �
 - 磁盘序列号不可用时记录 `diskSerialBound=false`，只绑定卷标识。此时换盘会被
   拒绝，但复制整卷镜像并伪造卷序列号属于残余风险；托盘会显示“仅卷标识”。
 - 服务只读取固定路径 `<盘符>\BandKey\usb-key.json`，限制 4 KiB，严格校验 JSON，
-  拒绝重解析点，不执行或解析文件中的其他内容。令牌由托盘以当前用户权限写入，
+  拒绝重解析点，只读取已知字段，不执行文件内容。令牌由托盘以当前用户权限写入，
   服务对可移动介质只读。
 - 只有凭据提供程序处于 `CPUS_LOGON` / `CPUS_UNLOCK_WORKSTATION` 时才会投递
   自动解锁。CP 通过 `CP_SCENARIO` 上报场景，并在 `OnAutoUnlock` 中再次检查；

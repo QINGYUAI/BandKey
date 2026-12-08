@@ -632,6 +632,8 @@ git commit -m "feat: 增加托盘 U 盘钥匙管理" -m "Co-Authored-By: Claude 
 - Modify: `windows/BandKeyService/BandKeyService.csproj`
 - Modify: `windows/BandKeyTray/BandKeyTray.csproj`
 - Modify: `android/app/build.gradle.kts`
+- Modify: `tools/usb_key_test.ps1`（CI dotnet 查找回退，controller ruling）
+- Modify: `docs/development.md`、`docs/design/README.md`、`docs/protocol.md`、`docs/protocol-v2-status.md`、`docs/getting-started.md`（当前版本引用同步，controller ruling）
 
 - [ ] **Step 1: 写使用文档**
 
@@ -658,6 +660,8 @@ git commit -m "feat: 增加托盘 U 盘钥匙管理" -m "Co-Authored-By: Claude 
 ```
 
 版本从 `1.9.0` 同步到 `1.10.0`：`installer/BandKey.iss` 的 `AppVersion`、两个 Windows `.csproj` 的 `<Version>`、`android/app/build.gradle.kts` 的 `bandKeyVersionName`；`versionCode` 从 17 改为 18。
+
+CI runner 通过 `actions/setup-dotnet` 把 SDK 放在 PATH；`tools/usb_key_test.ps1` 必须先查用户目录，再回退 `Get-Command dotnet` 与 `%ProgramFiles%\dotnet\dotnet.exe`，并保留 `.NET 10` SDK 校验。
 
 - [ ] **Step 4: 全量构建与测试**
 

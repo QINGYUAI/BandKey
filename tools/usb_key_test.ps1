@@ -211,7 +211,9 @@ function Stop-ServiceJob {
 
     if ($Job) {
         Stop-Job $Job -ErrorAction SilentlyContinue
-        $null = Receive-Job $Job -ErrorAction SilentlyContinue
+        # Receive-Job can fail when the profile path is redirected (for example in
+        # CI-style dotnet discovery tests); cleanup must not mask the test result.
+        try { $null = Receive-Job $Job -ErrorAction SilentlyContinue } catch { }
         Remove-Job $Job -Force -ErrorAction SilentlyContinue
     }
 
@@ -231,10 +233,17 @@ function Stop-ServiceJob {
 }
 
 $root = Split-Path -Parent $PSScriptRoot
-$dotnet = @(
+$dotnetCandidates = @(
     "$env:USERPROFILE\.dotnet10\dotnet.exe",
     "$env:USERPROFILE\.dotnet\dotnet.exe"
-) | Where-Object { (Test-Path -LiteralPath $_) -and ((& $_ --list-sdks) -match '^10\.') } |
+)
+$pathDotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+if ($pathDotnet) { $dotnetCandidates += $pathDotnet.Source }
+if ($env:ProgramFiles) { $dotnetCandidates += "$env:ProgramFiles\dotnet\dotnet.exe" }
+$dotnet = $dotnetCandidates |
+    Where-Object { $_ -and (Test-Path -LiteralPath $_) } |
+    Select-Object -Unique |
+    Where-Object { (& $_ --list-sdks) -match '^10\.' } |
     Select-Object -First 1
 if (-not $dotnet) { throw 'No .NET 10 SDK found.' }
 $dll = Join-Path $root 'windows\BandKeyService\bin\Release\net10.0\BandKeyService.dll'

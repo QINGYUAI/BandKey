@@ -1,6 +1,6 @@
 # BandKey 状态查询与最终解锁回执
 
-> 适用版本：`1.9.0` · [文档索引](README.md) · [通信协议](protocol.md) ·
+> 适用版本：`1.10.0` · [文档索引](README.md) · [通信协议](protocol.md) ·
 > [安全模型](security.md)
 
 协议 v2 修正的两个状态语义在当前 v3 中保持不变：
@@ -23,7 +23,7 @@
   "type": "status_result",
   "payload": {
     "protocolVersion": 3,
-    "serverVersion": "1.9.0",
+    "serverVersion": "1.10.0",
     "pcName": "DESKTOP-ABC",
     "online": true,
     "paired": true,

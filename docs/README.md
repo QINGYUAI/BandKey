@@ -48,7 +48,7 @@ docs/
 | Windows Hello PIN | Windows 系统 PIN，由 TPM/NGC 管理；第三方凭据提供程序不能读取或代替它 |
 | Windows 解锁凭据 | BandKey 保存的 Windows 账户密码，用于凭据提供程序自动登录 |
 | 通道 | 手机与电脑之间的 BLE、局域网 TCP 或 WebSocket 传输 |
-| NFC 令牌 | 卡片上的随机令牌指纹，手机本地匹配后复用签名解锁 |
+| NFC 令牌 | 卡片保存随机令牌，手机保存令牌指纹并在本地匹配后复用签名解锁 |
 | U 盘钥匙 | 写入 `usb-key.json` 的可移动盘；服务校验令牌和卷标识后触发解锁 |
 | 凭据提供程序（CP） | 运行在 Winlogon 锁屏中的 C++ COM 组件，读取本机加密凭据并提交登录 |
 
