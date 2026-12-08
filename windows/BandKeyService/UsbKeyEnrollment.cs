@@ -105,11 +105,17 @@ public sealed class UsbKeyEnrollment : IUsbKeyProbe
             return new UsbKeyRegisterResult(null, NotRemovable);
         }
 
-        if (!UsbKeyToken.TryRead(GetTokenPath(volume.RootPath), out var token, out var tokenError))
+        if (!UsbKeyToken.TryRead(
+                GetTokenPath(volume.RootPath),
+                out var token,
+                out var tokenError,
+                out var transientIo))
         {
             return new UsbKeyRegisterResult(
                 null,
-                tokenError == TokenMissing ? TokenMissing : TokenInvalid);
+                transientIo
+                    ? ReadError
+                    : (tokenError == TokenMissing ? TokenMissing : TokenInvalid));
         }
 
         UsbVolumeDetails details;
@@ -156,9 +162,15 @@ public sealed class UsbKeyEnrollment : IUsbKeyProbe
         try
         {
             var details = _volumes.Describe(volume);
-            if (!UsbKeyToken.TryRead(GetTokenPath(volume.RootPath), out var token, out var tokenError))
+            if (!UsbKeyToken.TryRead(
+                    GetTokenPath(volume.RootPath),
+                    out var token,
+                    out var tokenError,
+                    out var transientIo))
             {
-                return UsbKeyProbeResult.Ignored(tokenError);
+                return transientIo
+                    ? UsbKeyProbeResult.Transient(ReadError)
+                    : UsbKeyProbeResult.Ignored(tokenError);
             }
 
             var record = _store.FindByKeyId(token!.KeyId);

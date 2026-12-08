@@ -53,6 +53,22 @@ Run("token-missing", () => {
     Assert(!UsbKeyToken.TryRead(path, out _, out var error) && error == "token_missing", error);
 });
 
+Run("token-locked", () => {
+    var volumeRoot = NewVolumeRoot();
+    WriteTokenAt(volumeRoot, ValidJson());
+    var path = TokenPathFor(volumeRoot);
+
+    using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+    {
+        Assert(!UsbKeyToken.TryRead(path, out _, out var error) && error == "read_error", error);
+        Assert(
+            !UsbKeyToken.TryRead(path, out _, out var flagError, out var transientIo) &&
+            transientIo &&
+            flagError == "read_error",
+            flagError);
+    }
+});
+
 Run("hash-fixed-time", () => {
     Assert(UsbKeyToken.HashEquals(expectedHash, expectedHash), "equal");
     Assert(!UsbKeyToken.HashEquals(expectedHash, new string('0', 64)), "different");
@@ -366,6 +382,19 @@ Run("probe-transient", () => {
     Assert(result.Key is null, "key");
 });
 
+Run("probe-token-locked", () => {
+    var setup = NewEnrollment(13);
+    Assert(setup.Enrollment.Register(setup.VolumeRoot, "锁定").Error is null, "register");
+
+    using (new FileStream(TokenPathFor(setup.VolumeRoot), FileMode.Open, FileAccess.Read, FileShare.None))
+    {
+        var result = setup.Enrollment.Probe(setup.Source.Volume);
+        Assert(
+            result.Status == UsbProbeStatus.Transient && result.Reason == "read_error",
+            result.Status + "/" + result.Reason);
+    }
+});
+
 Run("register-token-errors", () => {
     var volumeRoot = NewVolumeRoot();
     var source = new FakeVolumeSource(volumeRoot, VolumeGuid(11), 0x12345678, "BANDKEY-TEST", "TESTDISK0001");
@@ -385,6 +414,16 @@ Run("register-transient", () => {
 
     var result = setup.Enrollment.Register(setup.VolumeRoot, "x");
     Assert(result.Key is null && result.Error == "read_error", result.Error ?? "no error");
+});
+
+Run("register-token-locked", () => {
+    var setup = NewEnrollment(14);
+
+    using (new FileStream(TokenPathFor(setup.VolumeRoot), FileMode.Open, FileAccess.Read, FileShare.None))
+    {
+        var result = setup.Enrollment.Register(setup.VolumeRoot, "锁定");
+        Assert(result.Key is null && result.Error == "read_error", result.Error ?? "no error");
+    }
 });
 
 Run("register-limit", () => {

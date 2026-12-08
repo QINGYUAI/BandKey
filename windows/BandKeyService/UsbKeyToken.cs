@@ -26,7 +26,13 @@ public sealed class UsbKeyToken
 
     public static bool TryRead(string path, out UsbKeyToken? token, out string error)
     {
+        return TryRead(path, out token, out error, out _);
+    }
+
+    public static bool TryRead(string path, out UsbKeyToken? token, out string error, out bool transientIo)
+    {
         token = null;
+        transientIo = false;
 
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
@@ -34,10 +40,10 @@ public sealed class UsbKeyToken
             return false;
         }
 
-        var fullPath = Path.GetFullPath(path);
         byte[] bytes;
         try
         {
+            var fullPath = Path.GetFullPath(path);
             var parent = Directory.GetParent(fullPath);
             if (IsReparsePoint(File.GetAttributes(fullPath)) ||
                 (parent is not null && IsReparsePoint(parent.Attributes)))
@@ -58,7 +64,8 @@ public sealed class UsbKeyToken
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            error = "token_missing";
+            error = "read_error";
+            transientIo = true;
             return false;
         }
 
