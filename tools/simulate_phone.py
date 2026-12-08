@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import os
+import sys
 import time
 import uuid
 
@@ -53,6 +54,12 @@ def sign_p1363(key, data: bytes) -> str:
 
 
 async def main() -> None:
+    # Windows CI 控制台可能是 cp1252；用反斜杠转义不可编码字符，避免中文设备名
+    # 触发 UnicodeEncodeError。JSON 字符串中的 \uXXXX 仍是合法转义。
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+
     # 本机可能配置了系统代理，本地回环连接应禁用代理
     for _var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         os.environ.pop(_var, None)
