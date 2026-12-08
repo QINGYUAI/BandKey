@@ -443,6 +443,397 @@ Run("register-limit", () => {
     Assert(store.Count == 16, "count");
 });
 
+Run("watcher-triggers-once", () => {
+    var guid = VolumeGuid(101);
+    var record = MakeRecord(HexId(101), guid);
+    var store = new UsbKeyStore(NewStorePath());
+    store.AddOrReplace(record, out _);
+    var source = new MutableVolumeSource(guid, NewVolumeRoot());
+    var probe = new FakeProbe(_ => UsbKeyProbeResult.Matched(record));
+    var auto = new AutoUnlockState(() => true);
+    var activity = new UnlockActivityState();
+    var outcomes = new UnlockOutcomeStore();
+    var watcher = NewWatcher(
+        source, probe, store, auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, activity, outcomes, new ManualTimeProvider());
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+
+    TickUntil(watcher, () => requests >= 1);
+    Assert(requests == 1, "requests " + requests);
+    var requestId = auto.PendingAutoUnlockRequestId;
+    Assert(requestId is not null, "pending request missing");
+    Assert(outcomes.Snapshot(requestId!.Value)?.State == UnlockOutcomeStore.Accepted, "outcome not accepted");
+    Assert(store.FindByKeyId(HexId(101))!.LastUsedAt is not null, "touch missing");
+    Assert(activity.Snapshot().LastUnlockMethod == "usb", "activity " + activity.Snapshot().LastUnlockMethod);
+
+    auto.TryAcknowledge(requestId.Value);
+    source.SetGuid(guid.ToLowerInvariant());
+    for (var i = 0; i < 6; i++)
+    {
+        Tick(watcher);
+        Thread.Yield();
+    }
+
+    Assert(requests == 1, "retriggered " + requests);
+    DisposeWatcher(watcher);
+});
+
+Run("watcher-seed-no-trigger", () => {
+    var guid = VolumeGuid(110);
+    var record = MakeRecord(HexId(110), guid);
+    var store = new UsbKeyStore(NewStorePath());
+    store.AddOrReplace(record, out _);
+    var probe = new FakeProbe(_ => UsbKeyProbeResult.Matched(record));
+    var auto = new AutoUnlockState(() => true);
+    var watcher = NewWatcher(
+        new TestUsbVolumeSource(NewVolumeRoot()), probe, store, auto,
+        new FakeGate { IsUnlockScenarioActive = true }, () => true,
+        new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider());
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+
+    watcher.Seed();
+    for (var i = 0; i < 6; i++)
+    {
+        Tick(watcher);
+        Thread.Yield();
+    }
+
+    Assert(probe.Calls == 0, "probe calls " + probe.Calls);
+    Assert(requests == 0, "requests " + requests);
+    DisposeWatcher(watcher);
+});
+
+Run("watcher-not-locked", () => {
+    var record = MakeRecord(HexId(120), VolumeGuid(120));
+    var gate = new FakeGate { IsUnlockScenarioActive = false };
+    var probe = new FakeProbe(_ => UsbKeyProbeResult.Matched(record));
+    var auto = new AutoUnlockState(() => true);
+    var watcher = NewWatcher(
+        new MutableVolumeSource(VolumeGuid(120), NewVolumeRoot()), probe,
+        StoreWith(record), auto, gate, () => true,
+        new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider());
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+
+    for (var i = 0; i < 3; i++)
+    {
+        Tick(watcher);
+        Thread.Yield();
+    }
+
+    Assert(probe.Calls == 0, "probing while not locked");
+    gate.IsUnlockScenarioActive = true;
+    for (var i = 0; i < 5; i++)
+    {
+        Tick(watcher);
+        Thread.Yield();
+    }
+
+    Assert(probe.Calls == 0, "consumed volume probed after unlock");
+    Assert(requests == 0, "requests " + requests);
+    DisposeWatcher(watcher);
+
+    var usable = false;
+    var record2 = MakeRecord(HexId(121), VolumeGuid(121));
+    var probe2 = new FakeProbe(_ => UsbKeyProbeResult.Matched(record2));
+    var auto2 = new AutoUnlockState(() => true);
+    var watcher2 = NewWatcher(
+        new MutableVolumeSource(VolumeGuid(121), NewVolumeRoot()), probe2,
+        StoreWith(record2), auto2, new FakeGate { IsUnlockScenarioActive = true },
+        () => usable, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider());
+    var requests2 = 0;
+    auto2.AutoUnlockRequested += () => requests2++;
+
+    for (var i = 0; i < 3; i++)
+    {
+        Tick(watcher2);
+        Thread.Yield();
+    }
+
+    Assert(probe2.Calls == 0, "probing without usable credentials");
+    usable = true;
+    for (var i = 0; i < 5; i++)
+    {
+        Tick(watcher2);
+        Thread.Yield();
+    }
+
+    Assert(probe2.Calls == 0, "consumed volume probed after credentials usable");
+    Assert(requests2 == 0, "credentials requests " + requests2);
+    DisposeWatcher(watcher2);
+
+    var record3 = MakeRecord(HexId(122), VolumeGuid(122));
+    var probe3 = new FakeProbe(_ => UsbKeyProbeResult.Matched(record3));
+    var auto3 = new AutoUnlockState(() => true);
+    auto3.MarkPasswordFailed();
+    var watcher3 = NewWatcher(
+        new MutableVolumeSource(VolumeGuid(122), NewVolumeRoot()), probe3,
+        StoreWith(record3), auto3, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider());
+    var requests3 = 0;
+    auto3.AutoUnlockRequested += () => requests3++;
+
+    for (var i = 0; i < 3; i++)
+    {
+        Tick(watcher3);
+        Thread.Yield();
+    }
+
+    Assert(probe3.Calls == 0, "probing with rejected credentials");
+    auto3.ClearPasswordFailure();
+    for (var i = 0; i < 5; i++)
+    {
+        Tick(watcher3);
+        Thread.Yield();
+    }
+
+    Assert(probe3.Calls == 0, "consumed volume probed after credential reset");
+    Assert(requests3 == 0, "rejected requests " + requests3);
+    DisposeWatcher(watcher3);
+});
+
+Run("watcher-replug", () => {
+    var guid = VolumeGuid(201);
+    var record = MakeRecord(HexId(201), guid);
+    var source = new MutableVolumeSource(guid, NewVolumeRoot());
+    var probe = new FakeProbe(_ => UsbKeyProbeResult.Matched(record));
+    var auto = new AutoUnlockState(() => true);
+    var watcher = NewWatcher(
+        source, probe, StoreWith(record), auto,
+        new FakeGate { IsUnlockScenarioActive = true }, () => true,
+        new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider());
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+    Assert(!watcher.SupportsReplugTest, "mutable source reports replug support");
+
+    TickUntil(watcher, () => requests >= 1);
+    Assert(requests == 1, "first insertion " + requests);
+    auto.TryAcknowledge(auto.PendingAutoUnlockRequestId!.Value);
+
+    source.Detach();
+    Tick(watcher);
+    Assert(requests == 1, "triggered while detached");
+
+    source.Attach(guid, NewVolumeRoot());
+    TickUntil(watcher, () => requests >= 2);
+    Assert(requests == 2, "replug " + requests);
+    auto.TryAcknowledge(auto.PendingAutoUnlockRequestId!.Value);
+    DisposeWatcher(watcher);
+
+    var testSource = new TestUsbVolumeSource(NewVolumeRoot());
+    var record2 = MakeRecord(HexId(202), TestUsbVolumeSource.SyntheticVolumeGuid);
+    var auto2 = new AutoUnlockState(() => true);
+    var watcher2 = NewWatcher(
+        testSource, new FakeProbe(_ => UsbKeyProbeResult.Matched(record2)),
+        StoreWith(record2), auto2, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider());
+    var requests2 = 0;
+    auto2.AutoUnlockRequested += () => requests2++;
+    Assert(watcher2.SupportsReplugTest, "test source missing replug support");
+
+    TickUntil(watcher2, () => requests2 >= 1);
+    Assert(requests2 == 1, "test source first insertion " + requests2);
+    auto2.TryAcknowledge(auto2.PendingAutoUnlockRequestId!.Value);
+    watcher2.ReplugAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+    TickUntil(watcher2, () => requests2 >= 2);
+    Assert(requests2 == 2, "replug async " + requests2);
+    auto2.TryAcknowledge(auto2.PendingAutoUnlockRequestId!.Value);
+    DisposeWatcher(watcher2);
+});
+
+Run("watcher-pending", () => {
+    var record = MakeRecord(HexId(210), VolumeGuid(210));
+    var auto = new AutoUnlockState(() => true);
+    var existing = auto.RequestAutoUnlock();
+    Assert(existing > 0, "setup request");
+    var probe = new FakeProbe(_ => UsbKeyProbeResult.Matched(record));
+    var watcher = NewWatcher(
+        new MutableVolumeSource(VolumeGuid(210), NewVolumeRoot()), probe,
+        StoreWith(record), auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider());
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+
+    for (var i = 0; i < 5; i++)
+    {
+        Tick(watcher);
+        Thread.Yield();
+    }
+
+    Assert(probe.Calls == 0, "probe calls " + probe.Calls);
+    Assert(requests == 0, "new requests " + requests);
+    Assert(auto.PendingAutoUnlockRequestId == existing, "pending window replaced");
+
+    auto.CancelPendingAutoUnlock();
+    for (var i = 0; i < 5; i++)
+    {
+        Tick(watcher);
+        Thread.Yield();
+    }
+
+    Assert(probe.Calls == 0, "consumed volume probed after pending cleared");
+    Assert(requests == 0, "requests after pending cleared " + requests);
+    DisposeWatcher(watcher);
+});
+
+Run("watcher-multiple", () => {
+    var guidA = VolumeGuid(301);
+    var guidB = VolumeGuid(302).ToLowerInvariant();
+    var recordA = MakeRecord(HexId(301), guidA);
+    var recordB = MakeRecord(HexId(302), guidB);
+    var store = StoreWith(recordA, recordB);
+    var source = new MutableVolumeSource(guidA, NewVolumeRoot());
+    source.Attach(guidB, NewVolumeRoot());
+    var probe = new FakeProbe(volume => UsbKeyProbeResult.Matched(store.FindByVolume(volume.VolumeGuid)!));
+    var auto = new AutoUnlockState(() => true);
+    var watcher = NewWatcher(
+        source, probe, store, auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider());
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+
+    TickUntil(watcher, () => probe.Calls >= 2);
+    TickUntil(watcher, () => requests >= 1);
+    for (var i = 0; i < 6; i++)
+    {
+        Tick(watcher);
+        Thread.Yield();
+    }
+
+    Assert(requests == 1, "multiple insertions triggered " + requests);
+    if (auto.PendingAutoUnlockRequestId is { } requestId)
+    {
+        auto.TryAcknowledge(requestId);
+    }
+
+    DisposeWatcher(watcher);
+});
+
+Run("watcher-transient-retry", () => {
+    var record = MakeRecord(HexId(310), VolumeGuid(310));
+    var calls = 0;
+    var probe = new FakeProbe(_ => Interlocked.Increment(ref calls) == 1
+        ? UsbKeyProbeResult.Transient("read_error")
+        : UsbKeyProbeResult.Matched(record));
+    var auto = new AutoUnlockState(() => true);
+    var watcher = NewWatcher(
+        new MutableVolumeSource(VolumeGuid(310), NewVolumeRoot()), probe,
+        StoreWith(record), auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider());
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+
+    TickUntil(watcher, () => requests >= 1);
+    Assert(requests == 1, "transient retry requests " + requests);
+    Assert(probe.Calls >= 2, "transient not retried " + probe.Calls);
+    auto.TryAcknowledge(auto.PendingAutoUnlockRequestId!.Value);
+    DisposeWatcher(watcher);
+});
+
+Run("watcher-transient-timeout", () => {
+    var record = MakeRecord(HexId(320), VolumeGuid(320));
+    var probe = new FakeProbe(_ => UsbKeyProbeResult.Transient("read_error"));
+    var auto = new AutoUnlockState(() => true);
+    var time = new ManualTimeProvider();
+    var watcher = NewWatcher(
+        new MutableVolumeSource(VolumeGuid(320), NewVolumeRoot()), probe,
+        StoreWith(record), auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), time);
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+
+    TickUntil(watcher, () => probe.Calls >= 1);
+    Tick(watcher);
+    Assert(requests == 0, "transient triggered " + requests);
+
+    time.Advance(TimeSpan.FromSeconds(12));
+    for (var i = 0; i < 10; i++)
+    {
+        Tick(watcher);
+        Thread.Yield();
+    }
+
+    var settled = probe.Calls;
+    for (var i = 0; i < 6; i++)
+    {
+        Tick(watcher);
+        Thread.Yield();
+    }
+
+    Assert(probe.Calls == settled, "still probing after retry window " + probe.Calls);
+    Assert(requests == 0, "transient timeout triggered " + requests);
+    Assert(auto.PendingAutoUnlockRequestId is null, "transient timeout opened a window");
+    DisposeWatcher(watcher);
+});
+
+Run("watcher-slow-probe", () => {
+    var guidA = VolumeGuid(401);
+    var guidB = VolumeGuid(402);
+    var recordB = MakeRecord(HexId(402), guidB);
+    var store = StoreWith(recordB);
+    var source = new MutableVolumeSource(guidA, NewVolumeRoot());
+    source.Attach(guidB, NewVolumeRoot());
+    var blocked = new List<TaskCompletionSource<UsbKeyProbeResult>>();
+    var probe = new FakeProbe(volume =>
+    {
+        if (string.Equals(volume.VolumeGuid, guidA, StringComparison.OrdinalIgnoreCase))
+        {
+            var gate = new TaskCompletionSource<UsbKeyProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (blocked)
+            {
+                blocked.Add(gate);
+            }
+
+            return gate.Task.GetAwaiter().GetResult();
+        }
+
+        return UsbKeyProbeResult.Matched(recordB);
+    });
+    var auto = new AutoUnlockState(() => true);
+    var options = new UsbKeyWatcherOptions(
+        TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(20), TimeSpan.FromSeconds(10));
+    var watcher = NewWatcher(
+        source, probe, store, auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider(), options);
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+
+    TickUntil(watcher, () => requests >= 1);
+    Assert(requests == 1, "fast volume did not trigger while another probe blocks");
+    Assert(store.FindByKeyId(HexId(402))!.LastUsedAt is not null, "fast volume touch missing");
+    ReleaseProbes(blocked);
+    DisposeWatcher(watcher);
+
+    var time = new ManualTimeProvider();
+    var blocked2 = new List<TaskCompletionSource<UsbKeyProbeResult>>();
+    var probe2 = new FakeProbe(_ =>
+    {
+        var gate = new TaskCompletionSource<UsbKeyProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (blocked2)
+        {
+            blocked2.Add(gate);
+        }
+
+        return gate.Task.GetAwaiter().GetResult();
+    });
+    var watcher2 = NewWatcher(
+        new MutableVolumeSource(VolumeGuid(403), NewVolumeRoot()), probe2,
+        new UsbKeyStore(NewStorePath()), new AutoUnlockState(() => true),
+        new FakeGate { IsUnlockScenarioActive = true }, () => true,
+        new UnlockActivityState(), new UnlockOutcomeStore(), time, options);
+
+    TickUntil(watcher2, () => probe2.Calls >= 1);
+    Assert(probe2.Calls == 1, "blocked probe restarted early " + probe2.Calls);
+    time.Advance(TimeSpan.FromMilliseconds(30));
+    Tick(watcher2);
+    TickUntil(watcher2, () => probe2.Calls >= 2);
+    Assert(probe2.Calls >= 2, "timed-out probe not retried " + probe2.Calls);
+    ReleaseProbes(blocked2);
+    DisposeWatcher(watcher2);
+});
+
 Console.WriteLine(failures == 0 ? "UsbKeyProbe: PASS" : $"UsbKeyProbe: FAIL ({failures})");
 try { Directory.Delete(root, true); } catch { }
 return failures == 0 ? 0 : 1;
@@ -541,6 +932,69 @@ void WriteTokenAt(string volumeRoot, string json) => WriteRawAt(volumeRoot, Enco
     return (volumeRoot, source, store, new UsbKeyEnrollment(source, store));
 }
 
+UsbKeyStore StoreWith(params UsbKeyRecord[] records)
+{
+    var store = new UsbKeyStore(NewStorePath());
+    foreach (var record in records)
+    {
+        store.AddOrReplace(record, out _);
+    }
+
+    return store;
+}
+
+UsbKeyWatcher NewWatcher(
+    IUsbVolumeSource source,
+    IUsbKeyProbe probe,
+    UsbKeyStore store,
+    AutoUnlockState auto,
+    IUnlockScenarioGate gate,
+    Func<bool> credentialsUsable,
+    UnlockActivityState activity,
+    UnlockOutcomeStore outcomes,
+    ManualTimeProvider time,
+    UsbKeyWatcherOptions? options = null)
+{
+    return new UsbKeyWatcher(
+        source,
+        probe,
+        store,
+        auto,
+        gate,
+        credentialsUsable,
+        activity,
+        outcomes,
+        options ?? new UsbKeyWatcherOptions(
+            TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10)),
+        time);
+}
+
+void Tick(UsbKeyWatcher watcher) =>
+    watcher.TickAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+
+void TickUntil(UsbKeyWatcher watcher, Func<bool> done, int max = 300)
+{
+    for (var i = 0; i < max && !done(); i++)
+    {
+        Tick(watcher);
+        Thread.Yield();
+    }
+}
+
+void DisposeWatcher(UsbKeyWatcher watcher) =>
+    watcher.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+
+void ReleaseProbes(List<TaskCompletionSource<UsbKeyProbeResult>> blocked)
+{
+    lock (blocked)
+    {
+        foreach (var gate in blocked)
+        {
+            gate.TrySetResult(UsbKeyProbeResult.Transient("released"));
+        }
+    }
+}
+
 sealed class FakeVolumeSource : IUsbVolumeSource
 {
     private readonly UsbVolume _volume;
@@ -598,5 +1052,87 @@ sealed class FakeVolumeSource : IUsbVolumeSource
         }
 
         return new UsbVolumeDetails(volume, VolumeSerial, VolumeLabel, DiskSerial);
+    }
+}
+
+sealed class ManualTimeProvider : TimeProvider
+{
+    private DateTimeOffset _now = new(2026, 12, 8, 0, 0, 0, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow() => _now;
+
+    public void Advance(TimeSpan delta) => _now = _now.Add(delta);
+}
+
+sealed class FakeGate : IUnlockScenarioGate
+{
+    public bool IsUnlockScenarioActive { get; set; }
+}
+
+sealed class FakeProbe : IUsbKeyProbe
+{
+    private readonly Func<UsbVolume, UsbKeyProbeResult> _handler;
+    private int _calls;
+
+    public FakeProbe(Func<UsbVolume, UsbKeyProbeResult> handler) => _handler = handler;
+
+    public int Calls => Volatile.Read(ref _calls);
+
+    public UsbKeyProbeResult Probe(UsbVolume volume)
+    {
+        Interlocked.Increment(ref _calls);
+        return _handler(volume);
+    }
+}
+
+sealed class MutableVolumeSource : IUsbVolumeSource
+{
+    private readonly List<UsbVolume> _volumes = new();
+
+    public MutableVolumeSource(string volumeGuid, string rootPath) => Attach(volumeGuid, rootPath);
+
+    public IReadOnlyList<UsbVolume> Enumerate() => _volumes.ToList();
+
+    public UsbVolume? FindByRoot(string driveRoot)
+    {
+        if (string.IsNullOrWhiteSpace(driveRoot))
+        {
+            return null;
+        }
+
+        try
+        {
+            var normalized = NormalizeRoot(driveRoot);
+            return _volumes.FirstOrDefault(volume =>
+                string.Equals(volume.RootPath, normalized, StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public UsbVolumeDetails Describe(UsbVolume volume) =>
+        new(volume, 0x12345678, "BANDKEY-TEST", "TESTDISK0001");
+
+    public void Attach(string volumeGuid, string rootPath) =>
+        _volumes.Add(new UsbVolume(NormalizeRoot(rootPath), volumeGuid));
+
+    public void Detach() => _volumes.Clear();
+
+    public void SetGuid(string volumeGuid)
+    {
+        if (_volumes.Count > 0)
+        {
+            _volumes[0] = _volumes[0] with { VolumeGuid = volumeGuid };
+        }
+    }
+
+    private static string NormalizeRoot(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        return Path.EndsInDirectorySeparator(fullPath)
+            ? fullPath
+            : fullPath + Path.DirectorySeparatorChar;
     }
 }
