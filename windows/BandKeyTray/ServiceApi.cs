@@ -16,6 +16,28 @@ internal sealed record DeviceInfo(
     DateTimeOffset? LastPairedAt = null,
     bool InstallIdBound = false);
 
+internal sealed record UsbKeyInfo(
+    string KeyId,
+    string Name,
+    string VolumeLabel,
+    string? DriveLetter,
+    bool Present,
+    bool DiskSerialBound,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? LastUsedAt);
+
+internal sealed record UsbKeyCheckInfo(
+    bool Ok,
+    bool Bound,
+    string? KeyId,
+    string? Name,
+    bool HasTokenFile,
+    string? DriveLetter,
+    string? VolumeLabel,
+    string? Error);
+
+internal sealed record UsbKeyRegistration(bool Success, string Error, UsbKeyInfo? Key);
+
 internal sealed record ServiceStatus(
     bool Ready,
     bool CredentialSet,
@@ -29,6 +51,7 @@ internal sealed record ServiceStatus(
     string? LastUnlockMethod,
     string? NfcKeyHint,
     long? NfcLastUsedAt,
+    int UsbKeyCount,
     bool DevMode);
 
 internal sealed record ServiceSnapshot(ServiceStatus? Status, PairingInfo? Pairing);
@@ -49,4 +72,14 @@ internal sealed class ServiceApi
     public Task<List<DeviceInfo>> GetDevicesAsync() => TrayPipeClient.GetDevicesAsync();
 
     public Task DeleteDeviceAsync(string deviceId) => TrayPipeClient.DeleteDeviceAsync(deviceId);
+
+    public Task<List<UsbKeyInfo>> GetUsbKeysAsync() => TrayPipeClient.GetUsbKeysAsync();
+
+    public Task<UsbKeyCheckInfo> CheckUsbKeyAsync(string driveRoot)
+        => TrayPipeClient.CheckUsbKeyAsync(driveRoot);
+
+    public Task<UsbKeyRegistration> RegisterUsbKeyAsync(string driveRoot, string name)
+        => TrayPipeClient.RegisterUsbKeyAsync(driveRoot, name);
+
+    public Task DeleteUsbKeyAsync(string keyId) => TrayPipeClient.DeleteUsbKeyAsync(keyId);
 }

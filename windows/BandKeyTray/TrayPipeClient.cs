@@ -137,6 +137,80 @@ internal static class TrayPipeClient
         throw new InvalidOperationException(error);
     }
 
+    public static async Task<List<UsbKeyInfo>> GetUsbKeysAsync()
+    {
+        var line = await SendRawAsync(
+            new { cmd = "LIST_USB_KEYS" }, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        using var document = JsonDocument.Parse(line);
+        if (!document.RootElement.TryGetProperty("keys", out var keysElement)
+            || keysElement.ValueKind != JsonValueKind.Array)
+        {
+            return new List<UsbKeyInfo>();
+        }
+
+        return JsonSerializer.Deserialize<List<UsbKeyInfo>>(
+            keysElement.GetRawText(), JsonOptions) ?? new List<UsbKeyInfo>();
+    }
+
+    public static async Task<UsbKeyCheckInfo> CheckUsbKeyAsync(string driveRoot)
+    {
+        var line = await SendRawAsync(
+            new { cmd = "CHECK_USB_KEY", driveRoot }, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        using var document = JsonDocument.Parse(line);
+        return JsonSerializer.Deserialize<UsbKeyCheckInfo>(
+            document.RootElement.GetRawText(), JsonOptions)
+               ?? throw new InvalidOperationException("服务返回的 U 盘检查响应无效");
+    }
+
+    public static async Task<UsbKeyRegistration> RegisterUsbKeyAsync(string driveRoot, string name)
+    {
+        var line = await SendRawAsync(
+            new { cmd = "REGISTER_USB_KEY", driveRoot, name }, TimeSpan.FromSeconds(30))
+            .ConfigureAwait(false);
+        using var document = JsonDocument.Parse(line);
+        var root = document.RootElement;
+        var success = root.TryGetProperty("success", out var successElement)
+                      && successElement.ValueKind == JsonValueKind.True;
+        var error = root.TryGetProperty("error", out var errorElement)
+            ? errorElement.GetString() ?? ""
+            : "";
+
+        UsbKeyInfo? key = null;
+        if (root.TryGetProperty("key", out var keyElement)
+            && keyElement.ValueKind == JsonValueKind.Object)
+        {
+            key = JsonSerializer.Deserialize<UsbKeyInfo>(keyElement.GetRawText(), JsonOptions);
+        }
+
+        if (!success)
+        {
+            return new UsbKeyRegistration(
+                false,
+                string.IsNullOrEmpty(error) ? "register_failed" : error,
+                null);
+        }
+
+        return new UsbKeyRegistration(true, error, key);
+    }
+
+    public static async Task DeleteUsbKeyAsync(string keyId)
+    {
+        var line = await SendRawAsync(
+            new { cmd = "DELETE_USB_KEY", keyId }, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        using var document = JsonDocument.Parse(line);
+        var root = document.RootElement;
+        if (root.TryGetProperty("success", out var successElement)
+            && successElement.ValueKind == JsonValueKind.True)
+        {
+            return;
+        }
+
+        var error = root.TryGetProperty("error", out var errorElement)
+            ? errorElement.GetString() ?? "delete_failed"
+            : "delete_failed";
+        throw new InvalidOperationException(error);
+    }
+
     public static async Task<string> RpcAsync(string request)
     {
         var line = await SendRawAsync(
