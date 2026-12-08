@@ -11,6 +11,7 @@ internal sealed class TrayPopoverForm : TechForm
     private readonly Func<BleUiState> _bleState;
     private readonly Action _showPairing;
     private readonly Action _showDevices;
+    private readonly Action _showUsbKeys;
     private readonly Action _showCredential;
     private readonly Action _restartBle;
     private readonly Action _openLog;
@@ -30,7 +31,7 @@ internal sealed class TrayPopoverForm : TechForm
     private readonly TechMetric _pairedMetric = new();
     private readonly TechMetric _credentialMetric = new();
     private readonly TechActionButton _pairingAction = new();
-    private readonly TechActionButton _nfcAction = new();
+    private readonly TechActionButton _usbAction = new();
     private readonly TechActionButton _devicesAction = new();
     private readonly TechActionButton _credentialAction = new();
     private readonly TechActionButton _refreshAction = new();
@@ -44,6 +45,7 @@ internal sealed class TrayPopoverForm : TechForm
         Func<BleUiState> bleState,
         Action showPairing,
         Action showDevices,
+        Action showUsbKeys,
         Action showCredential,
         Action restartBle,
         Action openLog,
@@ -55,6 +57,7 @@ internal sealed class TrayPopoverForm : TechForm
         _bleState = bleState;
         _showPairing = showPairing;
         _showDevices = showDevices;
+        _showUsbKeys = showUsbKeys;
         _showCredential = showCredential;
         _restartBle = restartBle;
         _openLog = openLog;
@@ -235,7 +238,7 @@ internal sealed class TrayPopoverForm : TechForm
         _bleMetric.Value = "检查中";
         _bleMetric.Dock = DockStyle.Fill;
         _bleMetric.Margin = new Padding(0, 0, 5, 0);
-        _pairedMetric.Caption = "已配对";
+        _pairedMetric.Caption = "手机 / U盘";
         _pairedMetric.Value = "—";
         _pairedMetric.Dock = DockStyle.Fill;
         _pairedMetric.Margin = new Padding(3, 0, 3, 0);
@@ -270,10 +273,10 @@ internal sealed class TrayPopoverForm : TechForm
         _pairingAction.Margin = new Padding(0, 0, 0, 6);
         actions.SetColumnSpan(_pairingAction, 2);
 
-        ConfigureAction(_nfcAction, "NFC 钥匙", TechActionGlyph.Nfc, false);
-        _nfcAction.SubText = "由手机管理";
-        _nfcAction.Dock = DockStyle.Fill;
-        _nfcAction.Margin = new Padding(0, 0, 5, 6);
+        ConfigureAction(_usbAction, "U 盘钥匙", TechActionGlyph.Drive, false);
+        _usbAction.SubText = "插入 U 盘绑定";
+        _usbAction.Dock = DockStyle.Fill;
+        _usbAction.Margin = new Padding(0, 0, 5, 6);
 
         ConfigureAction(_devicesAction, "已配对设备", TechActionGlyph.Devices, false);
         _devicesAction.SubText = "设备管理";
@@ -291,7 +294,7 @@ internal sealed class TrayPopoverForm : TechForm
         _refreshAction.Margin = new Padding(5, 0, 0, 0);
 
         actions.Controls.Add(_pairingAction, 0, 0);
-        actions.Controls.Add(_nfcAction, 0, 1);
+        actions.Controls.Add(_usbAction, 0, 1);
         actions.Controls.Add(_devicesAction, 1, 1);
         actions.Controls.Add(_credentialAction, 0, 2);
         actions.Controls.Add(_refreshAction, 1, 2);
@@ -414,7 +417,7 @@ internal sealed class TrayPopoverForm : TechForm
         root.Controls.Add(footer, 0, 14);
 
         _pairingAction.Click += (_, _) => _showPairing();
-        _nfcAction.Click += (_, _) => ShowNfcInfo();
+        _usbAction.Click += (_, _) => _showUsbKeys();
         _nfcStrip.Click += (_, _) => ShowNfcInfo();
         _devicesAction.Click += (_, _) => _showDevices();
         _credentialAction.Click += (_, _) => _showCredential();
@@ -521,12 +524,13 @@ internal sealed class TrayPopoverForm : TechForm
     {
         var ble = _bleState();
         var paired = status?.PairedCount ?? 0;
+        var usbCount = status?.UsbKeyCount ?? 0;
         var credentialSet = status?.CredentialSet == true;
         var rejected = status?.CredentialRejected == true;
         var ready = online && status?.Ready == true && !rejected;
         var nfcVerified = online && status?.NfcLastUsedAt is not null;
         var trustCount = (online ? 1 : 0)
-                         + (paired > 0 ? 1 : 0)
+                         + (paired > 0 || usbCount > 0 ? 1 : 0)
                          + (credentialSet ? 1 : 0);
 
         if (!online)
@@ -547,26 +551,34 @@ internal sealed class TrayPopoverForm : TechForm
         {
             _servicePill.SetStatus("服务运行中", TechPalette.Mint);
             _heroTitle.Text = "本机已就绪";
-            _heroDescription.Text = nfcVerified
-                ? ble.ConnectedClients > 0
-                    ? $"手机通道已连接 · {ble.ConnectedClients} 台在线\nNFC 钥匙可复用现有签名链路"
-                    : "手机钥匙已配对\nNFC 钥匙可复用现有签名链路"
-                : ble.ConnectedClients > 0
-                    ? $"手机通道已连接 · {ble.ConnectedClients} 台在线\n锁屏后可以直接确认解锁"
-                    : "手机钥匙已配对\n锁屏后可以直接确认解锁";
+            _heroDescription.Text = paired > 0 && usbCount > 0
+                ? "手机与 U 盘钥匙已就绪\n锁屏后可选择任一方式解锁"
+                : usbCount > 0
+                    ? "U 盘钥匙已绑定\n锁屏后插入 U 盘即可解锁"
+                    : nfcVerified
+                        ? ble.ConnectedClients > 0
+                            ? $"手机通道已连接 · {ble.ConnectedClients} 台在线\nNFC 钥匙可复用现有签名链路"
+                            : "手机钥匙已配对\nNFC 钥匙可复用现有签名链路"
+                        : ble.ConnectedClients > 0
+                            ? $"手机通道已连接 · {ble.ConnectedClients} 台在线\n锁屏后可以直接确认解锁"
+                            : "手机钥匙已配对\n锁屏后可以直接确认解锁";
             _trustRing.Tone = TechPalette.Mint;
         }
-        else if (paired == 0)
+        else if (paired == 0 && usbCount == 0)
         {
             _servicePill.SetStatus("等待配对", TechPalette.Warning);
-            _heroTitle.Text = ble.ConnectedClients > 0 ? "手机已连接" : "等待手机配对";
-            _heroDescription.Text = "先在托盘开启配对模式\n再用手机发起配对";
+            _heroTitle.Text = ble.ConnectedClients > 0 ? "手机已连接" : "等待钥匙配对";
+            _heroDescription.Text = "先在托盘开启配对模式\n再用手机配对或绑定 U 盘";
             _trustRing.Tone = TechPalette.Violet;
         }
         else if (!credentialSet)
         {
             _servicePill.SetStatus("还差解锁凭据", TechPalette.Warning);
-            _heroTitle.Text = "手机已绑定，凭据未保存";
+            _heroTitle.Text = paired > 0 && usbCount > 0
+                ? "手机与 U 盘已绑定，凭据未保存"
+                : usbCount > 0
+                    ? "U 盘钥匙已绑定，凭据未保存"
+                    : "手机已绑定，凭据未保存";
             _heroDescription.Text = "保存 Windows 账户密码后\n才能进入自动解锁链路";
             _trustRing.Tone = TechPalette.Warning;
         }
@@ -585,7 +597,9 @@ internal sealed class TrayPopoverForm : TechForm
             ? "LOCAL CHANNEL · ECDSA P-256"
             : nfcVerified
                 ? "NFC KEY READY · ECDSA P-256"
-                : "PHONE KEY READY · ECDSA P-256";
+                : paired == 0 && usbCount > 0
+                    ? "USB KEY READY · TOKEN"
+                    : "PHONE KEY READY · ECDSA P-256";
 
         ApplyNfcState(online, status);
 
@@ -596,8 +610,9 @@ internal sealed class TrayPopoverForm : TechForm
                 : "广播中";
         _bleMetric.Tone = ble.Advertising ? TechPalette.Mint : TechPalette.Danger;
 
-        _pairedMetric.Value = online ? $"{paired} 台" : "—";
-        _pairedMetric.Tone = paired > 0 ? TechPalette.Violet : TechPalette.Muted;
+        _pairedMetric.Caption = "手机 / U盘";
+        _pairedMetric.Value = online ? $"{paired} / {usbCount}" : "—";
+        _pairedMetric.Tone = paired > 0 || usbCount > 0 ? TechPalette.Violet : TechPalette.Muted;
 
         _credentialMetric.Value = !online
             ? "服务离线"
@@ -619,11 +634,11 @@ internal sealed class TrayPopoverForm : TechForm
         _credentialAction.SubText = credentialSet
             ? (rejected ? "已被系统拒绝" : "已保存")
             : "Windows 密码";
-        _nfcAction.SubText = !online
+        _usbAction.SubText = !online
             ? "服务离线"
-            : nfcVerified
-                ? status?.NfcKeyHint ?? "手机本地验签"
-                : "由手机管理";
+            : usbCount == 0
+                ? "插入 U 盘绑定"
+                : $"{usbCount} 支已绑定";
         _refreshAction.SubText = ble.Advertising ? "蓝牙广播中" : Compact(ble.Status, 12);
     }
 

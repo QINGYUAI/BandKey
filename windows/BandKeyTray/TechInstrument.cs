@@ -881,6 +881,348 @@ internal sealed class TechDeviceList : Control
     }
 }
 
+internal sealed class TechUsbKeyList : Control
+{
+    private const int HeaderHeight = 38;
+    private const int RowHeight = 44;
+
+    private readonly List<UsbKeyInfo> _keys = new();
+    private UsbKeyInfo? _selected;
+    private int _firstRow;
+    private int _hoverRow = -1;
+
+    public event EventHandler? SelectionChanged;
+
+    public IReadOnlyList<UsbKeyInfo> Keys => _keys;
+
+    public UsbKeyInfo? SelectedKey
+    {
+        get => _selected;
+        set
+        {
+            if (ReferenceEquals(_selected, value))
+            {
+                return;
+            }
+
+            _selected = value;
+            EnsureSelectionVisible();
+            Invalidate();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public TechUsbKeyList()
+    {
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.UserPaint |
+            ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.ResizeRedraw |
+            ControlStyles.Selectable,
+            true);
+        BackColor = TechPalette.Surface;
+        TabStop = true;
+        AccessibleName = "U 盘钥匙列表";
+    }
+
+    public void SetKeys(IEnumerable<UsbKeyInfo> keys)
+    {
+        var previousId = _selected?.KeyId;
+        _keys.Clear();
+        _keys.AddRange(keys);
+        _selected = _keys.FirstOrDefault(key => key.KeyId == previousId)
+                    ?? _keys.FirstOrDefault();
+        _firstRow = 0;
+        Invalidate();
+        SelectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        Focus();
+        var row = RowAt(e.Y);
+        if (row >= 0 && row < _keys.Count)
+        {
+            SelectedKey = _keys[row];
+        }
+
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        var row = RowAt(e.Y);
+        if (row != _hoverRow)
+        {
+            _hoverRow = row;
+            Cursor = row >= 0 && row < _keys.Count ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        _hoverRow = -1;
+        Cursor = Cursors.Default;
+        Invalidate();
+        base.OnMouseLeave(e);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        var maxFirst = Math.Max(0, _keys.Count - VisibleRows);
+        if (maxFirst > 0)
+        {
+            _firstRow = Math.Clamp(_firstRow - Math.Sign(e.Delta), 0, maxFirst);
+            Invalidate();
+        }
+
+        base.OnMouseWheel(e);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (_keys.Count > 0
+            && (e.KeyCode == System.Windows.Forms.Keys.Down
+                || e.KeyCode == System.Windows.Forms.Keys.Up))
+        {
+            var index = _selected is null ? 0 : _keys.IndexOf(_selected);
+            index = Math.Clamp(
+                index + (e.KeyCode == System.Windows.Forms.Keys.Down ? 1 : -1),
+                0,
+                _keys.Count - 1);
+            SelectedKey = _keys[index];
+            e.Handled = true;
+            return;
+        }
+
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        var bounds = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using var outer = TechDraw.RoundedRect(bounds, 11f);
+        using (var fill = new SolidBrush(TechPalette.Surface))
+        {
+            e.Graphics.FillPath(fill, outer);
+        }
+
+        var previousClip = e.Graphics.Clip;
+        using (var clip = TechDraw.RoundedRect(bounds, 11f))
+        {
+            e.Graphics.SetClip(clip, CombineMode.Intersect);
+            DrawHeader(e.Graphics);
+            DrawRows(e.Graphics);
+            DrawScrollbar(e.Graphics);
+        }
+
+        e.Graphics.Clip = previousClip;
+        using var border = new Pen(TechPalette.BorderSoft);
+        e.Graphics.DrawPath(border, outer);
+
+        if (Focused && ShowFocusCues)
+        {
+            ControlPaint.DrawFocusRectangle(e.Graphics, ClientRectangle, TechPalette.Mint, Color.Transparent);
+        }
+    }
+
+    private int VisibleRows => Math.Max(1, (Height - HeaderHeight) / RowHeight);
+
+    private int RowAt(int y)
+    {
+        if (y < HeaderHeight)
+        {
+            return -1;
+        }
+
+        return _firstRow + (y - HeaderHeight) / RowHeight;
+    }
+
+    private void DrawHeader(Graphics graphics)
+    {
+        using var header = new SolidBrush(TechPalette.SurfaceAlt);
+        graphics.FillRectangle(header, 1, 1, Width - 2, HeaderHeight - 1);
+        using var line = new Pen(TechPalette.BorderSoft);
+        graphics.DrawLine(line, 1, HeaderHeight - 1, Width - 2, HeaderHeight - 1);
+
+        var columns = GetColumns();
+        DrawText(graphics, "名称", TechPalette.BodyBold, TechPalette.Mint, columns.Name);
+        DrawText(graphics, "卷标·盘符", TechPalette.BodyBold, TechPalette.Mint, columns.Volume);
+        DrawText(graphics, "最近使用", TechPalette.BodyBold, TechPalette.Mint, columns.LastUsed);
+    }
+
+    private void DrawRows(Graphics graphics)
+    {
+        if (_keys.Count == 0)
+        {
+            DrawEmptyIcon(graphics);
+            TextRenderer.DrawText(
+                graphics,
+                "尚未绑定 U 盘",
+                TechPalette.BodyBold,
+                new Rectangle(0, HeaderHeight + 76, Width, 24),
+                TechPalette.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(
+                graphics,
+                "点击下方“绑定 U 盘”开始",
+                TechPalette.Body,
+                new Rectangle(0, HeaderHeight + 101, Width, 24),
+                TechPalette.Dim,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            return;
+        }
+
+        var columns = GetColumns();
+        var availableRows = Math.Min(VisibleRows, _keys.Count - _firstRow);
+        for (var visibleIndex = 0; visibleIndex < availableRows; visibleIndex++)
+        {
+            var index = _firstRow + visibleIndex;
+            var key = _keys[index];
+            var rowRect = new Rectangle(1, HeaderHeight + visibleIndex * RowHeight, Width - 2, RowHeight);
+            var selected = ReferenceEquals(key, _selected);
+            var hovered = index == _hoverRow;
+
+            if (selected)
+            {
+                using var selectedFill = new SolidBrush(TechDraw.Alpha(TechPalette.Mint, 17));
+                graphics.FillRectangle(selectedFill, rowRect);
+                using var accent = new SolidBrush(TechPalette.Mint);
+                graphics.FillRectangle(accent, rowRect.Left, rowRect.Top + 4, 2, rowRect.Height - 8);
+            }
+            else if (hovered)
+            {
+                using var hoverFill = new SolidBrush(TechDraw.Alpha(TechPalette.Mint, 8));
+                graphics.FillRectangle(hoverFill, rowRect);
+            }
+
+            using (var divider = new Pen(TechPalette.BorderSoft))
+            {
+                graphics.DrawLine(
+                    divider,
+                    rowRect.Left,
+                    rowRect.Bottom - 1,
+                    rowRect.Right,
+                    rowRect.Bottom - 1);
+            }
+
+            DrawText(
+                graphics,
+                key.DiskSerialBound ? key.Name : $"{key.Name} · 仅卷标识",
+                TechPalette.BodyBold,
+                TechPalette.Text,
+                Offset(columns.Name, rowRect.Top));
+            DrawText(
+                graphics,
+                key.Present && !string.IsNullOrWhiteSpace(key.DriveLetter)
+                    ? $"{key.VolumeLabel} · {key.DriveLetter}"
+                    : "未插入",
+                TechPalette.Mono,
+                selected ? TechPalette.Mint : TechPalette.Muted,
+                Offset(columns.Volume, rowRect.Top));
+            DrawText(
+                graphics,
+                key.LastUsedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "—",
+                TechPalette.Body,
+                TechPalette.Muted,
+                Offset(columns.LastUsed, rowRect.Top));
+        }
+
+        var filledBottom = HeaderHeight + availableRows * RowHeight;
+        if (filledBottom < Height)
+        {
+            using var empty = new SolidBrush(TechPalette.Surface);
+            graphics.FillRectangle(empty, 1, filledBottom, Width - 2, Height - filledBottom - 1);
+        }
+    }
+
+    private void DrawEmptyIcon(Graphics graphics)
+    {
+        var centerX = Width / 2f;
+        using var icon = new Pen(TechPalette.Dim, 1.5f);
+        graphics.DrawRoundedRectangleSafe(icon, centerX - 14, HeaderHeight + 34, 23, 16, 3f);
+        graphics.DrawLine(icon, centerX + 9, HeaderHeight + 39, centerX + 13, HeaderHeight + 39);
+        graphics.DrawLine(icon, centerX + 13, HeaderHeight + 39, centerX + 13, HeaderHeight + 45);
+        graphics.DrawLine(icon, centerX + 9, HeaderHeight + 45, centerX + 13, HeaderHeight + 45);
+        graphics.DrawLine(icon, centerX - 10, HeaderHeight + 42, centerX - 1, HeaderHeight + 42);
+    }
+
+    private void DrawScrollbar(Graphics graphics)
+    {
+        var maxFirst = Math.Max(0, _keys.Count - VisibleRows);
+        if (maxFirst <= 0)
+        {
+            return;
+        }
+
+        var track = new Rectangle(Width - 7, HeaderHeight + 8, 3, Height - HeaderHeight - 16);
+        using var trackBrush = new SolidBrush(TechDraw.Alpha(TechPalette.Border, 90));
+        graphics.FillRectangle(trackBrush, track);
+
+        var thumbHeight = Math.Max(22, (int)(track.Height * (VisibleRows / (float)_keys.Count)));
+        var progress = _firstRow / (float)maxFirst;
+        var thumbY = track.Top + (int)((track.Height - thumbHeight) * progress);
+        using var thumb = new SolidBrush(TechPalette.Mint);
+        graphics.FillRectangle(thumb, track.Left, thumbY, track.Width, thumbHeight);
+    }
+
+    private (Rectangle Name, Rectangle Volume, Rectangle LastUsed) GetColumns()
+    {
+        var innerWidth = Math.Max(100, Width - 32);
+        var nameWidth = (int)(innerWidth * 0.32f);
+        var volumeWidth = (int)(innerWidth * 0.38f);
+        var dateWidth = innerWidth - nameWidth - volumeWidth;
+        return (
+            new Rectangle(16, 0, nameWidth - 8, HeaderHeight),
+            new Rectangle(16 + nameWidth, 0, volumeWidth - 8, HeaderHeight),
+            new Rectangle(16 + nameWidth + volumeWidth, 0, dateWidth, HeaderHeight));
+    }
+
+    private static Rectangle Offset(Rectangle rectangle, int y)
+    {
+        return new Rectangle(rectangle.X, y, rectangle.Width, RowHeight);
+    }
+
+    private static void DrawText(Graphics graphics, string text, Font font, Color color, Rectangle rectangle)
+    {
+        TextRenderer.DrawText(
+            graphics,
+            text,
+            font,
+            rectangle,
+            color,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+    }
+
+    private void EnsureSelectionVisible()
+    {
+        if (_selected is null)
+        {
+            return;
+        }
+
+        var index = _keys.IndexOf(_selected);
+        if (index < 0)
+        {
+            return;
+        }
+
+        if (index < _firstRow)
+        {
+            _firstRow = index;
+        }
+        else if (index >= _firstRow + VisibleRows)
+        {
+            _firstRow = index - VisibleRows + 1;
+        }
+    }
+}
+
 internal sealed class TechPinDisplay : Control
 {
     private readonly System.Windows.Forms.Timer _animation = new() { Interval = 33 };
@@ -1060,6 +1402,7 @@ internal enum TechActionGlyph
     Key,
     Nfc,
     Devices,
+    Drive,
     Lock,
     Refresh,
     Log
@@ -1305,6 +1648,13 @@ internal sealed class TechActionButton : Button
                 graphics.DrawLine(pen, x + 7, y + 6, x + 7, y + 9);
                 graphics.DrawLine(pen, x + 13, y + 6, x + 13, y + 9);
                 graphics.DrawLine(pen, x + 5, y + 9, x + 15, y + 9);
+                break;
+            case TechActionGlyph.Drive:
+                graphics.DrawRoundedRectangleSafe(pen, x + 1, y - 7, 13, 14, 2.5f);
+                graphics.DrawLine(pen, x + 14, y - 4, x + 18, y - 4);
+                graphics.DrawLine(pen, x + 18, y - 4, x + 18, y + 4);
+                graphics.DrawLine(pen, x + 14, y + 4, x + 18, y + 4);
+                graphics.DrawLine(pen, x + 4, y + 1, x + 11, y + 1);
                 break;
             case TechActionGlyph.Lock:
                 graphics.DrawRoundedRectangleSafe(pen, x + 2, y - 2, 16, 12, 2.5f);

@@ -61,6 +61,7 @@ internal static class Program
         menu.Items.Add("设置解锁凭据", null, (_, _) => ShowCredentialDialog());
         menu.Items.Add(PairingItem);
         menu.Items.Add("已配对设备…", null, (_, _) => ShowDevices());
+        menu.Items.Add("U 盘钥匙…", null, (_, _) => ShowUsbKeys());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("蓝牙状态", null, (_, _) => ShowBleStatus());
         menu.Items.Add("重新开始蓝牙广播", null, (_, _) => RestartBle());
@@ -195,6 +196,7 @@ internal static class Program
                 _ble?.ConnectedClientCount ?? 0),
             ShowPairingPin,
             ShowDevices,
+            ShowUsbKeys,
             ShowCredentialDialog,
             RestartBle,
             OpenLogDirectory,
@@ -502,6 +504,24 @@ internal static class Program
                 null,
                 "无法读取已配对设备：" + ex.Message + "\n\n请确认“服务状态”为运行中。",
                 "已配对设备",
+                TechMessageKind.Danger);
+        }
+    }
+
+    private static async void ShowUsbKeys()
+    {
+        try
+        {
+            var keys = await Api.GetUsbKeysAsync();
+            using var dialog = new UsbKeysDialog(Api, keys);
+            dialog.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            TechMessageBox.Show(
+                null,
+                "无法读取 U 盘钥匙：" + ex.Message + "\n\n请确认“服务状态”为运行中。",
+                "U 盘钥匙",
                 TechMessageKind.Danger);
         }
     }
