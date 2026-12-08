@@ -49,7 +49,7 @@
 | `credentialSet` | 本机是否保存了可用的 Windows 解锁凭据 |
 | `credentialRejected` | Windows 是否已拒绝保存的凭据 |
 | `credentialProviderConnected` | 锁屏凭据提供程序是否已连接服务 |
-| `isLocked` | 由 CP 连接状态推导的锁屏组件状态 |
+| `isLocked` | CP 已连接且上报登录/解锁场景（`CPUS_LOGON`/`CPUS_UNLOCK_WORKSTATION`）；未上报场景的旧版 CP 按兼容放行 |
 | `unlockReady` | 当前是否具备尝试解锁的条件 |
 
 ## 解锁受理

@@ -439,14 +439,14 @@ try {
         throw "second replug produced more than one AUTO_UNLOCK (count=$before -> $(Get-AutoUnlockCount $probeOut))"
     }
 
-    # 5. CP_SCENARIO:3 (CredUI): replug must not deliver AUTO_UNLOCK.
+    # 5. CP_SCENARIO:4 (CPUS_CREDUI; 3 is CPUS_CHANGE_PASSWORD): replug must not deliver AUTO_UNLOCK.
     Stop-FakeCpJob $fakeCpJob $trayPipe
     $fakeCpJob = $null
     $marker = 'CP_READY_' + [guid]::NewGuid().ToString('N')
-    $fakeCpJob = Start-FakeCpJob $cpPipe 3 $probeOut $marker
+    $fakeCpJob = Start-FakeCpJob $cpPipe 4 $probeOut $marker
     $status = Wait-FakeCpReady $trayPipe $probeOut $marker
     if ($status.isLocked -ne $false) {
-        throw "CP_SCENARIO:3 should deny unlock: $($status | ConvertTo-Json -Compress)"
+        throw "CP_SCENARIO:4 should deny unlock: $($status | ConvertTo-Json -Compress)"
     }
     $before = Get-AutoUnlockCount $probeOut
     $null = Invoke-TrayPipe $trayPipe @{ cmd = 'USB_TEST_REPLUG' }
@@ -456,7 +456,7 @@ try {
         throw "CredUI scenario received AUTO_UNLOCK (count=$before -> $after)"
     }
 
-    # 6. In scenario 3 a paired phone unlock is rejected with computer_not_locked.
+    # 6. In the CredUI scenario a paired phone unlock is rejected with computer_not_locked.
     Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/pairing/open" `
         -ContentType 'application/json' -Body '{}' -TimeoutSec 5 | Out-Null
     & python $client --url "ws://127.0.0.1:$port/bandkey" --keyfile $phoneKey `

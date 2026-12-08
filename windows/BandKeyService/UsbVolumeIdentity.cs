@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -84,6 +85,16 @@ public static class UsbVolumeIdentity
 
         return true;
     }
+
+    /// <summary>
+    /// 明确表示“设备不支持序列号”的错误码可以合法降级为未绑定序列号；
+    /// 其他错误（忙、未就绪、IO 超时、设备断开、CRC 等）必须按瞬时失败重试，
+    /// 不能在身份未读全时静默降级并持久化。
+    /// </summary>
+    public static bool IsUnsupportedDiskSerialError(int errorCode)
+        => errorCode is 1 /* ERROR_INVALID_FUNCTION */
+            or 50 /* ERROR_NOT_SUPPORTED */
+            or 87 /* ERROR_INVALID_PARAMETER */;
 }
 
 [SupportedOSPlatform("windows")]
@@ -171,31 +182,27 @@ public sealed class WindowsUsbVolumeSource : IUsbVolumeSource
 
     public UsbVolumeDetails Describe(UsbVolume volume)
     {
-        var serial = 0u;
-        var label = string.Empty;
-        try
+        // 卷信息读取失败不能静默降级成序列号 0，否则会被上层当成确定性
+        // volume_mismatch 消费，或把 00000000 持久化。
+        var labelBuffer = new StringBuilder(261);
+        if (!GetVolumeInformationW(
+                volume.RootPath,
+                labelBuffer,
+                (uint)labelBuffer.Capacity,
+                out var serial,
+                out _,
+                out _,
+                null,
+                0))
         {
-            var labelBuffer = new StringBuilder(261);
-            if (GetVolumeInformationW(
-                    volume.RootPath,
-                    labelBuffer,
-                    (uint)labelBuffer.Capacity,
-                    out var volumeSerial,
-                    out _,
-                    out _,
-                    null,
-                    0))
-            {
-                serial = volumeSerial;
-                label = labelBuffer.ToString();
-            }
-        }
-        catch
-        {
-            // 卷信息读取失败时保留空值，轮询路径不抛出
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
         }
 
-        return new UsbVolumeDetails(volume, serial, label, TryReadDiskSerial(volume));
+        return new UsbVolumeDetails(
+            volume,
+            serial,
+            labelBuffer.ToString(),
+            TryReadDiskSerial(volume));
     }
 
     private static string NormalizeRoot(string path)
@@ -223,72 +230,85 @@ public sealed class WindowsUsbVolumeSource : IUsbVolumeSource
 
     private static string? TryReadDiskSerial(UsbVolume volume)
     {
-        try
-        {
-            var deviceNumber = TryGetDeviceNumber(volume);
-            if (deviceNumber is null)
-            {
-                return null;
-            }
-
-            using var handle = CreateFileW(
-                @"\\.\PhysicalDrive" + deviceNumber.Value,
-                0,
-                FileShareRead | FileShareWrite,
-                IntPtr.Zero,
-                OpenExisting,
-                0,
-                IntPtr.Zero);
-            if (handle.IsInvalid)
-            {
-                return null;
-            }
-
-            var query = new byte[12];
-            var output = Marshal.AllocHGlobal(MaxStorageDescriptorBytes);
-            try
-            {
-                if (!DeviceIoControl(
-                        handle,
-                        IoctlStorageQueryProperty,
-                        query,
-                        (uint)query.Length,
-                        output,
-                        MaxStorageDescriptorBytes,
-                        out var returned,
-                        IntPtr.Zero) ||
-                    returned < (uint)(StorageDescriptorSerialNumberOffset + sizeof(int)))
-                {
-                    return null;
-                }
-
-                var serialOffset = Marshal.ReadInt32(output, StorageDescriptorSerialNumberOffset);
-                if (serialOffset <= 0 || serialOffset >= (int)returned)
-                {
-                    return null;
-                }
-
-                var serialLength = Math.Min(MaxDiskSerialBytes, (int)returned - serialOffset);
-                var bytes = new byte[serialLength];
-                Marshal.Copy(IntPtr.Add(output, serialOffset), bytes, 0, serialLength);
-
-                var terminator = Array.IndexOf(bytes, (byte)0);
-                if (terminator >= 0)
-                {
-                    Array.Resize(ref bytes, terminator);
-                }
-
-                return UsbVolumeIdentity.NormalizeDiskSerial(Encoding.ASCII.GetString(bytes));
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(output);
-            }
-        }
-        catch
+        var deviceNumber = TryGetDeviceNumber(volume);
+        if (deviceNumber is null)
         {
             return null;
         }
+
+        using var handle = CreateFileW(
+            @"\\.\PhysicalDrive" + deviceNumber.Value,
+            0,
+            FileShareRead | FileShareWrite,
+            IntPtr.Zero,
+            OpenExisting,
+            0,
+            IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            return UnsupportedSerialOrThrow();
+        }
+
+        var query = new byte[12];
+        var output = Marshal.AllocHGlobal(MaxStorageDescriptorBytes);
+        try
+        {
+            if (!DeviceIoControl(
+                    handle,
+                    IoctlStorageQueryProperty,
+                    query,
+                    (uint)query.Length,
+                    output,
+                    MaxStorageDescriptorBytes,
+                    out var returned,
+                    IntPtr.Zero))
+            {
+                return UnsupportedSerialOrThrow();
+            }
+
+            if (returned < (uint)(StorageDescriptorSerialNumberOffset + sizeof(int)))
+            {
+                return null;
+            }
+
+            var serialOffset = Marshal.ReadInt32(output, StorageDescriptorSerialNumberOffset);
+            if (serialOffset <= 0 || serialOffset >= (int)returned)
+            {
+                return null;
+            }
+
+            var serialLength = Math.Min(MaxDiskSerialBytes, (int)returned - serialOffset);
+            var bytes = new byte[serialLength];
+            Marshal.Copy(IntPtr.Add(output, serialOffset), bytes, 0, serialLength);
+
+            var terminator = Array.IndexOf(bytes, (byte)0);
+            if (terminator >= 0)
+            {
+                Array.Resize(ref bytes, terminator);
+            }
+
+            return UsbVolumeIdentity.NormalizeDiskSerial(Encoding.ASCII.GetString(bytes));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(output);
+        }
+    }
+
+    /// <summary>
+    /// 只有“设备明确不支持序列号”才返回 null；忙、未就绪、IO 超时、设备断开、
+    /// CRC 等可疑错误一律抛出，让 Probe/Register 按 read_error 重试，
+    /// 避免在身份未读全时静默持久化 diskSerialBound=false。
+    /// </summary>
+    private static string? UnsupportedSerialOrThrow()
+    {
+        var error = Marshal.GetLastPInvokeError();
+        if (UsbVolumeIdentity.IsUnsupportedDiskSerialError(error))
+        {
+            return null;
+        }
+
+        throw new Win32Exception(error);
     }
 
     private static uint? TryGetDeviceNumber(UsbVolume volume)
@@ -307,7 +327,7 @@ public sealed class WindowsUsbVolumeSource : IUsbVolumeSource
             IntPtr.Zero);
         if (handle.IsInvalid)
         {
-            return null;
+            return UnsupportedDeviceNumberOrThrow();
         }
 
         var size = Marshal.SizeOf<StorageDeviceNumber>();
@@ -322,8 +342,12 @@ public sealed class WindowsUsbVolumeSource : IUsbVolumeSource
                     output,
                     (uint)size,
                     out var returned,
-                    IntPtr.Zero) ||
-                returned < (uint)size)
+                    IntPtr.Zero))
+            {
+                return UnsupportedDeviceNumberOrThrow();
+            }
+
+            if (returned < (uint)size)
             {
                 return null;
             }
@@ -334,6 +358,17 @@ public sealed class WindowsUsbVolumeSource : IUsbVolumeSource
         {
             Marshal.FreeHGlobal(output);
         }
+    }
+
+    private static uint? UnsupportedDeviceNumberOrThrow()
+    {
+        var error = Marshal.GetLastPInvokeError();
+        if (UsbVolumeIdentity.IsUnsupportedDiskSerialError(error))
+        {
+            return null;
+        }
+
+        throw new Win32Exception(error);
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -92,6 +92,16 @@ Run("disk-serial-normalize", () => {
     Assert(UsbVolumeIdentity.NormalizeDiskSerial(new string('A', 80)) == new string('A', 64), "truncate");
 });
 
+Run("disk-serial-error-classification", () => {
+    Assert(UsbVolumeIdentity.IsUnsupportedDiskSerialError(1), "invalid function");
+    Assert(UsbVolumeIdentity.IsUnsupportedDiskSerialError(50), "not supported");
+    Assert(UsbVolumeIdentity.IsUnsupportedDiskSerialError(87), "invalid parameter");
+    Assert(!UsbVolumeIdentity.IsUnsupportedDiskSerialError(21), "not ready must be transient");
+    Assert(!UsbVolumeIdentity.IsUnsupportedDiskSerialError(23), "crc must be transient");
+    Assert(!UsbVolumeIdentity.IsUnsupportedDiskSerialError(1117), "io device must be transient");
+    Assert(!UsbVolumeIdentity.IsUnsupportedDiskSerialError(1167), "disconnected must be transient");
+});
+
 Run("test-source-describe", () => {
     var testRoot = Path.Combine(root, "usb-test-root");
     Directory.CreateDirectory(testRoot);
@@ -219,6 +229,39 @@ Run("store-backup", () => {
     var repaired = File.ReadAllText(path);
     Assert(!repaired.Contains("broken"), "main file not repaired");
     Assert(repaired.Contains(first.KeyId), "repaired file missing key");
+});
+
+Run("store-backup-preserved", () => {
+    var path = NewStorePath();
+    var store = new UsbKeyStore(path);
+    var first = MakeRecord(HexId(1), VolumeGuid(1));
+    var second = MakeRecord(HexId(2), VolumeGuid(2));
+    store.AddOrReplace(first, out _);
+    store.AddOrReplace(second, out _);
+
+    var backupPath = path + ".bak";
+    Assert(File.Exists(backupPath), "backup missing");
+    File.WriteAllText(path, "{ broken");
+    var reloaded = new UsbKeyStore(path);
+    reloaded.Load();
+    Assert(reloaded.Count == 1, "recovered count");
+    Assert(reloaded.FindByKeyId(first.KeyId) is not null, "recovered key");
+
+    // The recovery write must not replace the good backup with the corrupt main file.
+    var backupJson = File.ReadAllText(backupPath);
+    using (var document = System.Text.Json.JsonDocument.Parse(backupJson))
+    {
+        var keys = document.RootElement.GetProperty("keys");
+        Assert(keys.GetArrayLength() == 1, "backup overwritten with corrupt main");
+        Assert(keys[0].GetProperty("keyId").GetString() == first.KeyId, "backup lost key");
+    }
+
+    // A second corruption of the repaired main file still recovers from the intact backup.
+    File.WriteAllText(path, "{ broken again");
+    var reloadedAgain = new UsbKeyStore(path);
+    reloadedAgain.Load();
+    Assert(reloadedAgain.Count == 1, "second recovery count");
+    Assert(reloadedAgain.FindByKeyId(first.KeyId) is not null, "second recovery key");
 });
 
 Run("store-touch", () => {
@@ -415,6 +458,27 @@ Run("register-transient", () => {
 
     var result = setup.Enrollment.Register(setup.VolumeRoot, "x");
     Assert(result.Key is null && result.Error == "read_error", result.Error ?? "no error");
+    Assert(setup.Store.Count == 0, "store written on identity read failure");
+
+    setup.Source.ThrowOnDescribe = false;
+    setup.Source.ThrowWin32OnDescribe = true;
+    var win32 = setup.Enrollment.Register(setup.VolumeRoot, "x");
+    Assert(win32.Key is null && win32.Error == "read_error", win32.Error ?? "no win32 error");
+    Assert(setup.Store.Count == 0, "store written on win32 read failure");
+});
+
+Run("check-transient", () => {
+    var setup = NewEnrollment(15);
+    setup.Source.ThrowOnDescribe = true;
+
+    var result = setup.Enrollment.Check(setup.VolumeRoot);
+    Assert(!result.Ok && result.Error == "read_error", result.Error ?? "no error");
+    Assert(setup.Store.Count == 0, "store written on check failure");
+
+    setup.Source.ThrowOnDescribe = false;
+    setup.Source.ThrowWin32OnDescribe = true;
+    var win32 = setup.Enrollment.Check(setup.VolumeRoot);
+    Assert(!win32.Ok && win32.Error == "read_error", win32.Error ?? "no win32 error");
 });
 
 Run("register-token-locked", () => {

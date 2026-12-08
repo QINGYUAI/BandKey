@@ -245,6 +245,8 @@ unlock:<deviceId>:<nonce>:<timestamp>
   "ready": true,
   "credentialSet": true,
   "pairedCount": 1,
+  "isLocked": true,
+  "usbKeyCount": 1,
   "lastUnlockMethod": "nfc",
   "nfcKeyHint": "BK-NFC ··· 8F2A",
   "nfcLastUsedAt": 1762777890123
@@ -253,11 +255,13 @@ unlock:<deviceId>:<nonce>:<timestamp>
 
 | 字段 | 说明 |
 | --- | --- |
-| `lastUnlockMethod` | 最近成功投递的方式：`phone` 或 `nfc` |
+| `isLocked` | CP 已连接且上报登录/解锁场景（`CPUS_LOGON`/`CPUS_UNLOCK_WORKSTATION`）；未上报场景的旧版 CP 按兼容放行 |
+| `usbKeyCount` | 已绑定的 U 盘钥匙数量 |
+| `lastUnlockMethod` | 最近成功投递的方式：`phone`、`nfc` 或 `usb` |
 | `nfcKeyHint` | 最近一次 NFC 验签通过的钥匙展示指纹 |
 | `nfcLastUsedAt` | 最近一次 NFC 成功投递的 Unix 毫秒时间 |
 
-这三个字段只保存在服务进程内存中，服务重启后清空；被拒绝、未锁定或未投递的请求不会更新它们。Windows 控制中心只展示该摘要，NFC 钥匙的绑定、重命名和删除均在手机端完成。
+`lastUnlockMethod`、`nfcKeyHint`、`nfcLastUsedAt` 只保存在服务进程内存中，服务重启后清空；被拒绝、未锁定或未投递的请求不会更新它们。Windows 控制中心只展示该摘要，NFC 钥匙与 U 盘钥匙的管理分别在手机端和托盘完成。
 
 ### 解锁时序
 
@@ -265,7 +269,7 @@ unlock:<deviceId>:<nonce>:<timestamp>
 手机 App
   └─ unlock 请求（私钥签名）
        └─ BandKeyService 验签 + 防重放
-            ├─ 检查已配对设备、DPAPI 凭据、CP 连接
+            ├─ 检查已配对设备、DPAPI 凭据、CP 连接与登录场景
             ├─ AutoUnlockState 打开 90 秒投递窗口
             └─ BandKeyPipe: AUTO_UNLOCK:<requestId>
                  └─ Credential Provider
@@ -276,9 +280,12 @@ unlock:<deviceId>:<nonce>:<timestamp>
                       └─ BandKeyPipe: UNLOCK_RESULT:<requestId>:success|failed
 ```
 
+CP 在非登录场景收到 `AUTO_UNLOCK` 时先回 `AUTO_UNLOCK_ACK`，再回
+`UNLOCK_RESULT:<requestId>:not_login_scenario`，不读取也不提交保存的密码。
+
 如果系统拒绝保存的 Windows 密码，CP 回写 `PASSWORD_FAILED`。服务进入 `credentialRejected` 状态，停止后续自动解锁，直到用户在托盘重新保存并验证密码。
 
-`UNLOCK_READY` 只表示“已配对且凭据可用”或“当前处于 90 秒投递窗口”，不代表电脑一定处于锁屏状态；真正的解锁仍要求手机对每次请求做私钥签名。
+`UNLOCK_READY` / `AUTO_UNLOCK` 只在 CP 处于 `CPUS_LOGON` / `CPUS_UNLOCK_WORKSTATION` 时投递；未上报场景的旧版 CP 按旧行为兼容放行。`UNLOCK_READY` 只表示“已配对且凭据可用”或“当前处于 90 秒投递窗口”，不代表电脑一定处于锁屏状态；真正的解锁仍要求手机对每次请求做私钥签名。
 
 ## 错误响应
 
@@ -302,7 +309,7 @@ unlock:<deviceId>:<nonce>:<timestamp>
 | `bad_signature` | 签名验证失败 |
 | `no_credential` | 尚未保存 Windows 解锁凭据 |
 | `password_invalid` | 保存的密码已被 Windows 拒绝 |
-| `computer_not_locked` | 电脑未锁定或凭据提供程序未连接 |
+| `computer_not_locked` | 电脑未锁定、CP 未连接或不在登录/解锁场景 |
 | `unlock_not_ready` | 当前没有可用的自动解锁条件 |
 | `internal` | 服务端内部错误 |
 
@@ -335,11 +342,12 @@ BANDKEY_DISCOVER
 
 | 方向 | 消息 | 说明 |
 | --- | --- | --- |
-| 服务 → CP | `UNLOCK_READY:true` / `UNLOCK_READY:false` | 凭据与配对状态变化时广播 |
-| 服务 → CP | `AUTO_UNLOCK:<requestId>` | 投递一次自动解锁请求 |
+| 服务 → CP | `UNLOCK_READY:true` / `UNLOCK_READY:false` | 凭据与配对状态变化时广播；仅登录/解锁场景 |
+| CP → 服务 | `CP_SCENARIO:<cpus>` | 连接后首行上报使用场景；`1`（`CPUS_LOGON`）、`2`（`CPUS_UNLOCK_WORKSTATION`）允许自动解锁，其余拒绝；未上报的旧版 CP 兼容放行 |
+| 服务 → CP | `AUTO_UNLOCK:<requestId>` | 投递一次自动解锁请求；仅登录/解锁场景 |
 | CP → 服务 | `AUTO_UNLOCK_ACK:<requestId>` | 确认收到请求并触发登录界面刷新 |
 | CP → 服务 | `AUTO_UNLOCK_SUBMITTED:<requestId>` | 凭据已完成序列化并提交给 Windows |
-| CP → 服务 | `UNLOCK_RESULT:<requestId>:<result>` | Windows 最终登录结果 |
+| CP → 服务 | `UNLOCK_RESULT:<requestId>:<result>` | Windows 最终登录结果；非登录场景回 `not_login_scenario` |
 | CP → 服务 | `PASSWORD_FAILED` | Windows 拒绝保存的密码 |
 
 ### BandKeyTrayPipe（托盘 ↔ 服务）
@@ -408,6 +416,18 @@ BANDKEY_DISCOVER
 
 `pairing` 在没有待确认请求时为 `null`。托盘每个请求使用独立管道连接，服务端回复后
 立即关闭；不要再通过轮询 `IsConnected` 维持连接。
+
+U 盘钥匙管理（令牌文件由托盘直接写入盘上，以下命令只管理系统侧授权）：
+
+| 命令 | 请求 | 响应契约 |
+| --- | --- | --- |
+| `LIST_USB_KEYS` | `{ "cmd": "LIST_USB_KEYS" }` | `{ "event": "USB_KEYS", "keys": [{ "keyId", "name", "volumeLabel", "driveLetter", "present", "diskSerialBound", "createdAt", "lastUsedAt" }] }`；盘符和 `present` 按卷 GUID 实时匹配 |
+| `CHECK_USB_KEY` | `{ "cmd": "CHECK_USB_KEY", "driveRoot": "E:\\" }` | `{ "event": "USB_KEY_CHECK", "ok", "bound", "keyId", "name", "hasTokenFile", "driveLetter", "volumeLabel", "error" }`；非可移动卷 `error=not_removable`，身份读取瞬时失败 `error=read_error` |
+| `REGISTER_USB_KEY` | `{ "cmd": "REGISTER_USB_KEY", "driveRoot": "E:\\", "name": "…" }` | `{ "event": "USB_KEY_REGISTERED", "success", "error", "key": { …, "volumeSerial" } }`；`error` 可为 `not_removable`、`token_missing`、`token_invalid`、`read_error`、`limit_reached`、`write_failed` |
+| `DELETE_USB_KEY` | `{ "cmd": "DELETE_USB_KEY", "keyId": "…" }` | `{ "event": "USB_KEY_DELETED", "success", "error" }`；不存在时 `error=not_found`，不修改盘上令牌 |
+| `USB_TEST_REPLUG` | `{ "cmd": "USB_TEST_REPLUG" }` | 仅 `--dev --usb-test-root`：清除插入状态并立即轮询，`{ "event": "USB_TEST_REPLUG_RESULT", "success", "error" }`；生产模式返回 `not_available` |
+
+U 盘令牌格式、绑定限制与插入策略见 [usb-key.md](usb-key.md)。
 
 ### BandKeyUnlock（旧版兼容）
 

@@ -55,7 +55,9 @@ public sealed class UsbKeyStore
                 _keys = keys;
                 try
                 {
-                    Save(_keys);
+                    // 修复主文件时不能覆盖刚用于恢复的好备份：损坏的主文件不能
+                    // 被 File.Replace 移入 .bak，否则主备会同时损坏。
+                    Save(_keys, createBackup: false);
                 }
                 catch (Exception ex)
                 {
@@ -157,7 +159,7 @@ public sealed class UsbKeyStore
         }
     }
 
-    private void Save(IReadOnlyList<UsbKeyRecord> keys)
+    private void Save(IReadOnlyList<UsbKeyRecord> keys, bool createBackup = true)
     {
         var dir = Path.GetDirectoryName(_path);
         if (!string.IsNullOrEmpty(dir))
@@ -183,7 +185,15 @@ public sealed class UsbKeyStore
 
             if (File.Exists(_path))
             {
-                File.Replace(tempPath, _path, _backupPath, ignoreMetadataErrors: true);
+                if (createBackup)
+                {
+                    File.Replace(tempPath, _path, _backupPath, ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    // 备份恢复路径：直接覆盖损坏的主文件，保留原有 .bak 不动。
+                    File.Move(tempPath, _path, overwrite: true);
+                }
             }
             else
             {
