@@ -55,16 +55,11 @@ internal static class UsbKeyWriter
         var directory = Path.Combine(root, TokenDirectoryName);
         var tokenPath = Path.Combine(directory, TokenFileName);
 
+        // 属性检查不能以 File.Exists/Directory.Exists 为前提：它们会跟随链接，
+        // 悬空链接返回 false 时会跳过检查，随后 FileMode.Create 会写到链接目标。
         EnsureNotReparsePoint(root);
-        if (Directory.Exists(directory))
-        {
-            EnsureNotReparsePoint(directory);
-        }
-
-        if (File.Exists(tokenPath))
-        {
-            EnsureNotReparsePoint(tokenPath);
-        }
+        EnsureNotReparsePoint(directory);
+        EnsureNotReparsePoint(tokenPath);
 
         var keyId = Guid.NewGuid().ToString("N");
         var secret = RandomNumberGenerator.GetBytes(SecretBytes);
@@ -144,6 +139,11 @@ internal static class UsbKeyWriter
         try
         {
             attributes = File.GetAttributes(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // 目标尚不存在时继续，后续 Directory.CreateDirectory 负责创建
+            return;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
