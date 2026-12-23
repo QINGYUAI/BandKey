@@ -425,7 +425,7 @@ U 盘钥匙管理（令牌文件由托盘直接写入盘上，以下命令只管
 | `CHECK_USB_KEY` | `{ "cmd": "CHECK_USB_KEY", "driveRoot": "E:\\" }` | `{ "event": "USB_KEY_CHECK", "ok", "bound", "keyId", "name", "hasTokenFile", "driveLetter", "volumeLabel", "error" }`；非可移动卷 `error=not_removable`，身份读取瞬时失败 `error=read_error` |
 | `REGISTER_USB_KEY` | `{ "cmd": "REGISTER_USB_KEY", "driveRoot": "E:\\", "name": "…" }` | `{ "event": "USB_KEY_REGISTERED", "success", "error", "key": { …, "volumeSerial" } }`；`error` 可为 `not_removable`、`token_missing`、`token_invalid`、`read_error`、`limit_reached`、`write_failed` |
 | `DELETE_USB_KEY` | `{ "cmd": "DELETE_USB_KEY", "keyId": "…" }` | `{ "event": "USB_KEY_DELETED", "success", "error" }`；不存在时 `error=not_found`，不修改盘上令牌 |
-| `USB_TEST_REPLUG` | `{ "cmd": "USB_TEST_REPLUG" }` | 仅 `--dev --usb-test-root`：清除插入状态并立即轮询，`{ "event": "USB_TEST_REPLUG_RESULT", "success", "error" }`；生产模式返回 `not_available` |
+| `USB_TEST_REPLUG` | `{ "cmd": "USB_TEST_REPLUG" }` | 仅 `--dev --usb-test-root`：清除插入状态并立即检测一轮、唤醒事件循环，`{ "event": "USB_TEST_REPLUG_RESULT", "success", "error" }`；生产模式返回 `not_available` |
 
 U 盘令牌格式、绑定限制与插入策略见 [usb-key.md](usb-key.md)。
 

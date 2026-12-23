@@ -1,3 +1,5 @@
+using System.Threading.Channels;
+
 namespace BandKeyService;
 
 /// <summary>
@@ -10,7 +12,7 @@ public interface IUnlockScenarioGate
 }
 
 public sealed record UsbKeyWatcherOptions(
-    TimeSpan PollInterval,
+    TimeSpan RetryInterval,
     TimeSpan ProbeTimeout,
     TimeSpan RetryWindow)
 {
@@ -18,12 +20,26 @@ public sealed record UsbKeyWatcherOptions(
         TimeSpan.FromSeconds(2),
         TimeSpan.FromSeconds(2),
         TimeSpan.FromSeconds(10));
+
+    /// <summary>收到卷变更通知后的合并等待，吸收一次插拔产生的多条通知。</summary>
+    public TimeSpan EventDebounce { get; init; } = TimeSpan.FromMilliseconds(150);
+
+    /// <summary>事件后按这些延迟追加稳定化枚举，覆盖盘符分配、IsReady 抖动和移除确认。</summary>
+    public IReadOnlyList<TimeSpan> SettleDelays { get; init; } = new[]
+    {
+        TimeSpan.FromMilliseconds(250),
+        TimeSpan.FromMilliseconds(500),
+        TimeSpan.FromSeconds(1),
+        TimeSpan.FromSeconds(2),
+        TimeSpan.FromSeconds(4)
+    };
 }
 
 /// <summary>
-/// 轮询可移动卷，把一次插入转换成一次自动解锁请求（设计 §6.5）。
-/// 一次插入只触发一次：卷拔出前不会因为轮询或 CP 重连再次触发。
-/// 设备读取在独立任务中执行并带超时，轮询循环不会被挂起的 U 盘 IO 阻塞。
+/// 订阅可移动卷的到达/移除通知，把一次插入转换成一次自动解锁请求（设计 §6.5）。
+/// 只在收到卷变更事件时枚举卷，空闲时不访问 U 盘。
+/// 一次插入只触发一次：卷拔出前不会因为事件、探测重试或 CP 重连再次触发。
+/// 设备读取在独立任务中执行并带超时，事件循环不会被挂起的 U 盘 IO 阻塞。
 /// </summary>
 public sealed class UsbKeyWatcher : IAsyncDisposable
 {
@@ -35,10 +51,16 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
     private readonly Func<bool> _credentialsUsable;
     private readonly UnlockActivityState _activity;
     private readonly UnlockOutcomeStore _outcomes;
+    private readonly IUsbVolumeChangeNotifier _notifier;
     private readonly UsbKeyWatcherOptions _options;
     private readonly TimeProvider _time;
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _tickGate = new(1, 1);
+    private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
+    {
+        SingleReader = true,
+        FullMode = BoundedChannelFullMode.DropWrite
+    });
 
     // 所有状态都在 _gate 内访问；卷标识统一按 OrdinalIgnoreCase 比较。
     private readonly object _gate = new();
@@ -67,6 +89,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         Func<bool> credentialsUsable,
         UnlockActivityState activity,
         UnlockOutcomeStore outcomes,
+        IUsbVolumeChangeNotifier notifier,
         UsbKeyWatcherOptions? options = null,
         TimeProvider? time = null)
     {
@@ -78,6 +101,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         _credentialsUsable = credentialsUsable ?? throw new ArgumentNullException(nameof(credentialsUsable));
         _activity = activity ?? throw new ArgumentNullException(nameof(activity));
         _outcomes = outcomes ?? throw new ArgumentNullException(nameof(outcomes));
+        _notifier = notifier ?? throw new ArgumentNullException(nameof(notifier));
         _options = options ?? UsbKeyWatcherOptions.Default;
         _time = time ?? TimeProvider.System;
     }
@@ -125,7 +149,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
 
     /// <summary>
     /// 执行一轮枚举、门禁判断和探测结果处理。测试可直接调用；
-    /// 轮询循环通过 <see cref="Start"/> 串行调用同一个入口。
+    /// 事件循环通过 <see cref="Start"/> 串行调用同一个入口。
     /// </summary>
     public async Task TickAsync(CancellationToken ct = default)
     {
@@ -168,6 +192,8 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         }
 
         await TickAsync().ConfigureAwait(false);
+        // 唤醒事件循环，继续收敛本次探测的在途结果。
+        _wake.Writer.TryWrite(true);
     }
 
     public async ValueTask DisposeAsync()
@@ -196,7 +222,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         {
             try
             {
-                // 只等轮询循环退出，最多 3 秒；不等待可能挂起的设备 IO。
+                // 只等事件循环退出，最多 3 秒；不等待可能挂起的设备 IO。
                 await loop.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
             }
             catch (TimeoutException)
@@ -209,39 +235,31 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
             }
         }
 
+        _wake.Writer.TryComplete();
+        _notifier.Dispose();
         _cts.Dispose();
         _tickGate.Dispose();
     }
 
     private async Task RunLoopAsync(CancellationToken token)
     {
-        using var timer = new PeriodicTimer(_options.PollInterval, _time);
+        var pump = PumpNotificationsAsync(token);
         try
         {
-            // 先完成 Seed 再开始第一次 tick。Seed 失败时重试，挂起时保持等待：
+            // 先完成 Seed 再开始处理事件。Seed 失败时重试，挂起时保持等待：
             // 宁可暂不检测，也不能把启动时已在位的卷当成新插入触发。
             while (!await TrySeedAsync(token).ConfigureAwait(false))
             {
-                if (!await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
-                {
-                    return;
-                }
+                await Task.Delay(_options.RetryInterval, _time, token).ConfigureAwait(false);
             }
 
-            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            while (await _wake.Reader.WaitToReadAsync(token).ConfigureAwait(false))
             {
-                try
+                while (_wake.Reader.TryRead(out _))
                 {
-                    await TickAsync(token).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    ServiceLog.Write($"[usb] poll failed: {ex.Message}");
-                }
+
+                await HandleChangeAsync(token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -251,6 +269,119 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
         catch (Exception ex)
         {
             ServiceLog.Write($"[usb] watcher loop failed: {ex.Message}");
+        }
+        finally
+        {
+            try
+            {
+                await pump.ConfigureAwait(false);
+            }
+            catch
+            {
+                // 停止阶段的异常无需上报
+            }
+        }
+    }
+
+    private async Task PumpNotificationsAsync(CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await _notifier.WaitForChangeAsync(token).ConfigureAwait(false);
+                _wake.Writer.TryWrite(true);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // 正常停止
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Write($"[usb] volume notification failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 一次卷变更事件：合并通知后枚举一轮，若卷集合尚未变化则按 SettleDelays 追加稳定化
+    /// 枚举（卷可能在通知之后才可见或就绪，移除也需要连续两轮缺失确认）；
+    /// 之后只在有未结算的探测或重试窗口内的卷时继续 Tick，空闲时不再枚举。
+    /// </summary>
+    private async Task HandleChangeAsync(CancellationToken token)
+    {
+        await Task.Delay(_options.EventDebounce, _time, token).ConfigureAwait(false);
+        var snapshot = SnapshotPresent();
+        await TryTickAsync(token).ConfigureAwait(false);
+
+        foreach (var delay in _options.SettleDelays)
+        {
+            if (PresentChanged(snapshot))
+            {
+                break;
+            }
+
+            await Task.Delay(delay, _time, token).ConfigureAwait(false);
+            await TryTickAsync(token).ConfigureAwait(false);
+        }
+
+        while (HasPendingWork() && !token.IsCancellationRequested)
+        {
+            await Task.Delay(_options.RetryInterval, _time, token).ConfigureAwait(false);
+            await TryTickAsync(token).ConfigureAwait(false);
+        }
+    }
+
+    private async Task TryTickAsync(CancellationToken token)
+    {
+        try
+        {
+            await TickAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Write($"[usb] tick failed: {ex.Message}");
+        }
+    }
+
+    private HashSet<string> SnapshotPresent()
+    {
+        lock (_gate)
+        {
+            return new HashSet<string>(_present, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private bool PresentChanged(HashSet<string> snapshot)
+    {
+        lock (_gate)
+        {
+            return !_present.SetEquals(snapshot);
+        }
+    }
+
+    private bool HasPendingWork()
+    {
+        lock (_gate)
+        {
+            if (_probes.Count > 0)
+            {
+                return true;
+            }
+
+            foreach (var id in _present)
+            {
+                if (!_consumed.Contains(id))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 

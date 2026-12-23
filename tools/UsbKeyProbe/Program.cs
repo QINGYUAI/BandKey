@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading.Channels;
 using BandKeyService;
 
 const string testKeyId = "0123456789abcdef0123456789abcdef";
@@ -124,6 +125,39 @@ Run("test-source-describe", () => {
 Run("windows-source-smoke", () => {
     var source = new WindowsUsbVolumeSource();
     _ = source.Enumerate();
+});
+
+Run("notifier-windows-smoke", () => {
+    using var notifier = new WindowsUsbVolumeChangeNotifier();
+    using var cts = new CancellationTokenSource(50);
+    var canceled = false;
+    try
+    {
+        notifier.WaitForChangeAsync(cts.Token).GetAwaiter().GetResult();
+    }
+    catch (OperationCanceledException)
+    {
+        canceled = true;
+    }
+
+    Assert(canceled, "wait was not canceled");
+    using var silent = new SilentUsbVolumeChangeNotifier();
+    using var cts2 = new CancellationTokenSource(30);
+    var silentCanceled = false;
+    try
+    {
+        silent.WaitForChangeAsync(cts2.Token).GetAwaiter().GetResult();
+    }
+    catch (OperationCanceledException)
+    {
+        silentCanceled = true;
+    }
+
+    Assert(silentCanceled, "silent wait was not canceled");
+    using var polling = new PollingUsbVolumeChangeNotifier(TimeSpan.FromMilliseconds(10));
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    polling.WaitForChangeAsync(CancellationToken.None).GetAwaiter().GetResult();
+    Assert(watch.ElapsedMilliseconds >= 5, "polling returned too early");
 });
 
 Run("store-add-reload", () => {
@@ -1256,14 +1290,17 @@ Run("watcher-start-nonblocking", () => {
     var source = new MutableVolumeSource(guid, NewVolumeRoot());
     var gateEvent = new ManualResetEventSlim(false);
     source.EnumerateGate = gateEvent;
-    var probe = new FakeProbe(_ => UsbKeyProbeResult.Matched(record));
+    var probe = new FakeProbe(volume =>
+        string.Equals(volume.VolumeGuid, guid, StringComparison.OrdinalIgnoreCase)
+            ? UsbKeyProbeResult.Matched(record)
+            : UsbKeyProbeResult.Ignored("unknown_key"));
+    var notifier = new ManualVolumeChangeNotifier();
     var auto = new AutoUnlockState(() => true);
-    var options = new UsbKeyWatcherOptions(
-        TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(20), TimeSpan.FromSeconds(10));
+    var options = FastEventOptions();
     var watcher = NewWatcher(
         source, probe, StoreWith(record), auto,
         new FakeGate { IsUnlockScenarioActive = true }, () => true,
-        new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider(), options);
+        new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider(), options, notifier);
     var requests = 0;
     auto.AutoUnlockRequested += () => requests++;
 
@@ -1279,15 +1316,17 @@ Run("watcher-start-nonblocking", () => {
 
     try
     {
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < deadline && source.EnumerateCalls < 2)
-        {
-            Thread.Sleep(20);
-        }
-
-        Thread.Sleep(200);
+        WaitUntil(() => source.EnumerateCalls >= 1, "seed enumerate missing");
+        Thread.Sleep(150);
+        Assert(source.EnumerateCalls == 1, "idle enumerations " + source.EnumerateCalls);
         Assert(requests == 0, "startup volume triggered " + requests);
         Assert(probe.Calls == 0, "startup volume probed " + probe.Calls);
+
+        source.Attach(VolumeGuid(551), NewVolumeRoot());
+        notifier.Notify();
+        WaitUntil(() => probe.Calls >= 1, "event not processed");
+        Thread.Sleep(100);
+        Assert(requests == 0, "unexpected trigger after event " + requests);
     }
     finally
     {
@@ -1301,8 +1340,7 @@ Run("watcher-seed-failure-conservative", () => {
     var source = new MutableVolumeSource(guid, NewVolumeRoot()) { FailEnumerations = 1 };
     var probe = new FakeProbe(_ => UsbKeyProbeResult.Matched(record));
     var auto = new AutoUnlockState(() => true);
-    var options = new UsbKeyWatcherOptions(
-        TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(20), TimeSpan.FromSeconds(10));
+    var options = FastEventOptions();
     var watcher = NewWatcher(
         source, probe, StoreWith(record), auto,
         new FakeGate { IsUnlockScenarioActive = true }, () => true,
@@ -1313,16 +1351,175 @@ Run("watcher-seed-failure-conservative", () => {
     watcher.Start();
     try
     {
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < deadline && source.EnumerateCalls < 3)
-        {
-            Thread.Sleep(20);
-        }
-
-        Thread.Sleep(200);
-        Assert(source.EnumerateCalls >= 2, "seed not retried " + source.EnumerateCalls);
+        WaitUntil(() => source.EnumerateCalls >= 2, "seed not retried");
+        Thread.Sleep(150);
+        Assert(source.EnumerateCalls == 2, "idle enumerations after seed " + source.EnumerateCalls);
         Assert(requests == 0, "volume present during failed seed triggered " + requests);
         Assert(probe.Calls == 0, "volume present during failed seed probed " + probe.Calls);
+    }
+    finally
+    {
+        DisposeWatcher(watcher);
+    }
+});
+
+Run("watcher-event-idle-no-enumerate", () => {
+    var guid = VolumeGuid(601);
+    var record = MakeRecord(HexId(601), guid);
+    var source = new MutableVolumeSource(guid, NewVolumeRoot());
+    var notifier = new ManualVolumeChangeNotifier();
+    var probe = new FakeProbe(_ => UsbKeyProbeResult.Matched(record));
+    var auto = new AutoUnlockState(() => true);
+    var watcher = NewWatcher(
+        source, probe, StoreWith(record), auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider(),
+        FastEventOptions(), notifier);
+    watcher.Start();
+    try
+    {
+        WaitUntil(() => source.EnumerateCalls >= 1, "seed enumerate missing");
+        Thread.Sleep(250);
+        Assert(source.EnumerateCalls == 1, "idle enumerations " + source.EnumerateCalls);
+        Assert(probe.Calls == 0, "startup volume probed");
+    }
+    finally
+    {
+        DisposeWatcher(watcher);
+    }
+});
+
+Run("watcher-event-arrival", () => {
+    var guidA = VolumeGuid(602);
+    var record = MakeRecord(HexId(602), guidA);
+    var source = new MutableVolumeSource(guidA, NewVolumeRoot());
+    source.Detach();
+    var notifier = new ManualVolumeChangeNotifier();
+    var probe = new FakeProbe(_ => UsbKeyProbeResult.Matched(record));
+    var auto = new AutoUnlockState(() => true);
+    var watcher = NewWatcher(
+        source, probe, StoreWith(record), auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider(),
+        FastEventOptions(), notifier);
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+    watcher.Start();
+    try
+    {
+        WaitUntil(() => source.EnumerateCalls >= 1, "seed enumerate missing");
+        Thread.Sleep(150);
+        Assert(source.EnumerateCalls == 1, "idle enumerations before event " + source.EnumerateCalls);
+        source.Attach(guidA, NewVolumeRoot());
+        notifier.Notify();
+        WaitUntil(() => requests >= 1, "event arrival did not trigger");
+        Assert(requests == 1, "requests " + requests);
+        var settled = source.EnumerateCalls;
+        Thread.Sleep(250);
+        Assert(source.EnumerateCalls == settled, "enumerated without new event " + source.EnumerateCalls);
+    }
+    finally
+    {
+        DisposeWatcher(watcher);
+    }
+});
+
+Run("watcher-event-arrival-settle", () => {
+    var guid = VolumeGuid(603);
+    var record = MakeRecord(HexId(603), guid);
+    var source = new MutableVolumeSource(guid, NewVolumeRoot());
+    source.Detach();
+    var notifier = new ManualVolumeChangeNotifier();
+    var probe = new FakeProbe(_ => UsbKeyProbeResult.Matched(record));
+    var auto = new AutoUnlockState(() => true);
+    var options = FastEventOptions(settle: new[]
+    {
+        TimeSpan.FromMilliseconds(80), TimeSpan.FromMilliseconds(80), TimeSpan.FromMilliseconds(80),
+        TimeSpan.FromMilliseconds(80), TimeSpan.FromMilliseconds(80), TimeSpan.FromMilliseconds(80)
+    });
+    var watcher = NewWatcher(
+        source, probe, StoreWith(record), auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider(),
+        options, notifier);
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+    watcher.Start();
+    try
+    {
+        WaitUntil(() => source.EnumerateCalls >= 1, "seed enumerate missing");
+        notifier.Notify();
+        Thread.Sleep(30);
+        source.Attach(guid, NewVolumeRoot());
+        WaitUntil(() => requests >= 1, "late volume not caught by settle ticks");
+        Assert(requests == 1, "requests " + requests);
+    }
+    finally
+    {
+        DisposeWatcher(watcher);
+    }
+});
+
+Run("watcher-event-transient-retry", () => {
+    var guid = VolumeGuid(605);
+    var record = MakeRecord(HexId(605), guid);
+    var source = new MutableVolumeSource(guid, NewVolumeRoot());
+    source.Detach();
+    var notifier = new ManualVolumeChangeNotifier();
+    var calls = 0;
+    var probe = new FakeProbe(_ => Interlocked.Increment(ref calls) == 1
+        ? UsbKeyProbeResult.Transient("read_error")
+        : UsbKeyProbeResult.Matched(record));
+    var auto = new AutoUnlockState(() => true);
+    var watcher = NewWatcher(
+        source, probe, StoreWith(record), auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider(),
+        FastEventOptions(), notifier);
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+    watcher.Start();
+    try
+    {
+        WaitUntil(() => source.EnumerateCalls >= 1, "seed enumerate missing");
+        source.Attach(guid, NewVolumeRoot());
+        notifier.Notify();
+        WaitUntil(() => requests >= 1, "transient retry in event loop did not trigger");
+        Assert(requests == 1, "requests " + requests);
+        Assert(probe.Calls >= 2, "transient not retried " + probe.Calls);
+    }
+    finally
+    {
+        DisposeWatcher(watcher);
+    }
+});
+
+Run("watcher-event-removal-replug", () => {
+    var guid = VolumeGuid(604);
+    var record = MakeRecord(HexId(604), guid);
+    var source = new MutableVolumeSource(guid, NewVolumeRoot());
+    source.Detach();
+    var notifier = new ManualVolumeChangeNotifier();
+    var probe = new FakeProbe(_ => UsbKeyProbeResult.Matched(record));
+    var auto = new AutoUnlockState(() => true);
+    var watcher = NewWatcher(
+        source, probe, StoreWith(record), auto, new FakeGate { IsUnlockScenarioActive = true },
+        () => true, new UnlockActivityState(), new UnlockOutcomeStore(), new ManualTimeProvider(),
+        FastEventOptions(), notifier);
+    var requests = 0;
+    auto.AutoUnlockRequested += () => requests++;
+    watcher.Start();
+    try
+    {
+        WaitUntil(() => source.EnumerateCalls >= 1, "seed enumerate missing");
+        source.Attach(guid, NewVolumeRoot());
+        notifier.Notify();
+        WaitUntil(() => requests >= 1, "first insertion " + requests);
+        auto.TryAcknowledge(auto.PendingAutoUnlockRequestId!.Value);
+
+        source.Detach();
+        notifier.Notify();
+        Thread.Sleep(300);
+        source.Attach(guid, NewVolumeRoot());
+        notifier.Notify();
+        WaitUntil(() => requests >= 2, "replug after removal " + requests);
+        Assert(requests == 2, "requests " + requests);
     }
     finally
     {
@@ -1449,7 +1646,8 @@ UsbKeyWatcher NewWatcher(
     UnlockActivityState activity,
     UnlockOutcomeStore outcomes,
     ManualTimeProvider time,
-    UsbKeyWatcherOptions? options = null)
+    UsbKeyWatcherOptions? options = null,
+    IUsbVolumeChangeNotifier? notifier = null)
 {
     return new UsbKeyWatcher(
         source,
@@ -1460,6 +1658,7 @@ UsbKeyWatcher NewWatcher(
         credentialsUsable,
         activity,
         outcomes,
+        notifier ?? new ManualVolumeChangeNotifier(),
         options ?? new UsbKeyWatcherOptions(
             TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10)),
         time);
@@ -1467,6 +1666,29 @@ UsbKeyWatcher NewWatcher(
 
 void Tick(UsbKeyWatcher watcher) =>
     watcher.TickAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+
+UsbKeyWatcherOptions FastEventOptions(TimeSpan[]? settle = null) =>
+    new(TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(10))
+    {
+        EventDebounce = TimeSpan.FromMilliseconds(10),
+        SettleDelays = settle ?? new[] { TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(20) }
+    };
+
+void WaitUntil(Func<bool> done, string detail, int timeoutMs = 5000)
+{
+    var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+    while (DateTime.UtcNow < deadline)
+    {
+        if (done())
+        {
+            return;
+        }
+
+        Thread.Sleep(10);
+    }
+
+    throw new Exception(detail);
+}
 
 void TickUntil(UsbKeyWatcher watcher, Func<bool> done, int max = 300)
 {
@@ -1515,6 +1737,19 @@ int BlockedCount(List<TaskCompletionSource<UsbKeyProbeResult>> blocked)
     {
         return blocked.Count;
     }
+}
+
+sealed class ManualVolumeChangeNotifier : IUsbVolumeChangeNotifier
+{
+    private readonly Channel<bool> _changes = Channel.CreateBounded<bool>(
+        new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
+
+    public void Notify() => _changes.Writer.TryWrite(true);
+
+    public Task WaitForChangeAsync(CancellationToken cancellationToken)
+        => _changes.Reader.ReadAsync(cancellationToken).AsTask();
+
+    public void Dispose() => _changes.Writer.TryComplete();
 }
 
 sealed class FakeVolumeSource : IUsbVolumeSource

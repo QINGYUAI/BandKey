@@ -29,8 +29,9 @@ store.Load();
 
 var usbKeys = new UsbKeyStore(Path.Combine(dataDir, "usb-keys.json"));
 usbKeys.Load();
-IUsbVolumeSource volumes = options.DevMode && !string.IsNullOrWhiteSpace(options.UsbTestRoot)
-    ? new TestUsbVolumeSource(options.UsbTestRoot)
+var syntheticUsb = options.DevMode && !string.IsNullOrWhiteSpace(options.UsbTestRoot);
+IUsbVolumeSource volumes = syntheticUsb
+    ? new TestUsbVolumeSource(options.UsbTestRoot!)
     : new WindowsUsbVolumeSource();
 var enrollment = new UsbKeyEnrollment(volumes, usbKeys);
 
@@ -79,6 +80,24 @@ var router = new RouterContext(
 pipes.SetRpcHandler(text => MessageRouter.Handle(text, router, "tray"));
 var lan = new LanListener(router, options.LanTcpPort, options.LanUdpPort);
 pipes.SetLanListener(lan);
+IUsbVolumeChangeNotifier volumeNotifier;
+if (syntheticUsb)
+{
+    volumeNotifier = new SilentUsbVolumeChangeNotifier();
+}
+else
+{
+    try
+    {
+        volumeNotifier = new WindowsUsbVolumeChangeNotifier();
+    }
+    catch (Exception ex)
+    {
+        ServiceLog.Write($"[usb] volume notification unavailable, falling back to polling: {ex.Message}");
+        volumeNotifier = new PollingUsbVolumeChangeNotifier(TimeSpan.FromSeconds(2));
+    }
+}
+
 // 开发模式放宽凭据检查，保持与 AutoUnlockState 的 baseReady 一致。
 var watcher = new UsbKeyWatcher(
     volumes,
@@ -88,7 +107,8 @@ var watcher = new UsbKeyWatcher(
     pipes,
     () => options.DevMode || credentials.IsUsable,
     activity,
-    outcomes);
+    outcomes,
+    volumeNotifier);
 watcher.Start();
 pipes.SetUsbWatcher(watcher);
 pipes.Start();
