@@ -1802,7 +1802,8 @@ private fun PhoneUnlockHome(
             Text(
                 text = if (paired) "安全连接已建立" else "尚未建立安全连接",
                 color = Bk.Muted,
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                modifier = Modifier.revealIn(0)
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -1810,20 +1811,23 @@ private fun PhoneUnlockHome(
                 color = Bk.Text,
                 fontSize = 27.sp,
                 lineHeight = 32.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.revealIn(1)
             )
             Spacer(Modifier.height(6.dp))
             Text(
                 text = if (paired) "锁定电脑后，点按即可解锁" else "先在电脑托盘开启配对",
                 color = Bk.Muted,
                 fontSize = 11.sp,
-                lineHeight = 16.sp
+                lineHeight = 16.sp,
+                modifier = Modifier.revealIn(2)
             )
 
             Spacer(Modifier.height(16.dp))
             TechCard(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .revealIn(3)
                     .clip(RoundedCornerShape(18.dp))
                     .clickable { onOpenSettings() },
                 padding = 13.dp
@@ -1859,6 +1863,7 @@ private fun PhoneUnlockHome(
 
             Spacer(Modifier.height(12.dp))
             StatusRail(
+                modifier = Modifier.revealIn(4),
                 items = listOf(
                     RailItem(
                         label = "连接通道",
@@ -1902,9 +1907,15 @@ private fun PhoneUnlockHome(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .revealIn(5)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Bk.AccentSoft)
                     .clickable { onChannelChange("nfc") }
+                    .techSpotlight(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Bk.Mint,
+                        intensity = Bk.spotlightAlpha
+                    )
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2178,19 +2189,23 @@ private fun NfcUnlockHome(
                     color = Bk.Text,
                     fontSize = 27.sp,
                     lineHeight = 32.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.revealIn(0)
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = subtitle,
                     color = Bk.Muted,
                     fontSize = 11.sp,
-                    lineHeight = 17.sp
+                    lineHeight = 17.sp,
+                    modifier = Modifier.revealIn(1)
                 )
 
                 Spacer(Modifier.height(10.dp))
                 Box(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .revealIn(2),
                     contentAlignment = Alignment.Center
                 ) {
                     NfcTapDial(
@@ -2202,6 +2217,7 @@ private fun NfcUnlockHome(
                 Spacer(Modifier.height(10.dp))
 
                 StatusRail(
+                    modifier = Modifier.revealIn(3),
                     items = listOf(
                         RailItem(
                             label = "NFC 读取器",
@@ -2381,7 +2397,9 @@ private fun DevicesScreen(
                 .padding(top = 16.dp)
         ) {
             TechCard(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .revealIn(0),
                 padding = 14.dp
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2427,7 +2445,12 @@ private fun DevicesScreen(
             )
             Spacer(Modifier.height(8.dp))
             if (nfcKeys.isEmpty()) {
-                TechCard(modifier = Modifier.fillMaxWidth(), padding = 16.dp) {
+                TechCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .revealIn(1),
+                    padding = 16.dp
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         GlyphBadge(
                             glyph = BkGlyph.NFC,
@@ -2835,10 +2858,11 @@ private fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(top = 18.dp)
         ) {
-            SectionLabel(text = "外观")
+            SectionLabel(text = "外观", modifier = Modifier.revealIn(0))
             Spacer(Modifier.height(8.dp))
             SettingCard(
-                title = "界面风格"
+                title = "界面风格",
+                modifier = Modifier.revealIn(1)
             ) {
                 SegmentedControl(
                     options = BkTheme.values().map { it.title },
@@ -2849,7 +2873,7 @@ private fun SettingsScreen(
             }
             Spacer(Modifier.height(18.dp))
 
-            SectionLabel(text = "连接方式")
+            SectionLabel(text = "连接方式", modifier = Modifier.revealIn(2))
             Spacer(Modifier.height(8.dp))
             SegmentedControl(
                 options = listOf("蓝牙优先", "局域网"),
@@ -2857,12 +2881,15 @@ private fun SettingsScreen(
                 onSelect = { index ->
                     onModeChange(if (index == 0) "ble" else "wifi")
                 },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .revealIn(3)
             )
             Spacer(Modifier.height(12.dp))
 
             SettingCard(
                 title = "蓝牙 LE",
+                modifier = Modifier.revealIn(4),
                 subtitle = "失败时自动回退局域网。",
                 statusText = if (mode == "ble") "优先" else "备用",
                 statusTone = if (mode == "ble") Bk.Good else Bk.Muted
@@ -2879,6 +2906,7 @@ private fun SettingsScreen(
             Spacer(Modifier.height(12.dp))
             SettingCard(
                 title = "服务地址",
+                modifier = Modifier.revealIn(5),
                 subtitle = "局域网回退与 WebSocket 调试。",
                 statusText = if (mode == "wifi") "当前" else "备用",
                 statusTone = if (mode == "wifi") Bk.Iris else Bk.Muted
@@ -2902,6 +2930,7 @@ private fun SettingsScreen(
             Spacer(Modifier.height(12.dp))
             SettingCard(
                 title = "设备名称",
+                modifier = Modifier.revealIn(6),
                 subtitle = "显示在电脑托盘与配对弹窗。"
             ) {
                 TechTextField(

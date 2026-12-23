@@ -51,6 +51,39 @@ internal static class TechPalette
     public static readonly Font Button = new("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
 }
 
+internal static class TechTokens
+{
+    // 圆角
+    public const int RadiusWindow = 14;
+    public const int RadiusCard = 16;
+    public const int RadiusCardCompact = 15;
+    public const int RadiusButton = 15;
+    public const int RadiusButtonSmall = 12;
+    public const int RadiusField = 12;
+    public const int RadiusPlate = 10;
+
+    // 4px 间距刻度
+    public const int Space1 = 4;
+    public const int Space2 = 8;
+    public const int Space3 = 12;
+    public const int Space4 = 16;
+    public const int Space5 = 20;
+    public const int Space6 = 24;
+
+    // 微交互
+    public const float HoverRadius = 150f;
+    public const int HairlineAlpha = 44;
+    public const float MagnetMaxX = 2.5f;
+    public const float MagnetMaxY = 1.6f;
+
+    public static int SpotlightAlpha => TechAppearance.Current == TechTheme.Dawn ? 22 : 30;
+    public const int PrimarySpotlightAlpha = 46;
+
+    public static Color HairlineColor => TechAppearance.Current == TechTheme.Dawn
+        ? TechPalette.Mint
+        : TechPalette.Text;
+}
+
 internal static class TechMotion
 {
     private const uint SpiGetClientAreaAnimation = 0x1042;
@@ -91,6 +124,19 @@ internal static class TechMotion
         const float c3 = c1 + 1f;
         var t = Math.Clamp(value, 0f, 1f) - 1f;
         return 1f + c3 * t * t * t + c1 * t * t;
+    }
+
+    /// <summary>指针相对控件中心的偏移换算为磁吸位移（像素），最大不超过 token 上限。</summary>
+    public static PointF MagneticTarget(Point pointer, int width, int height)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            return PointF.Empty;
+        }
+
+        var nx = Math.Clamp((pointer.X - width / 2f) / (width / 2f), -1f, 1f);
+        var ny = Math.Clamp((pointer.Y - height / 2f) / (height / 2f), -1f, 1f);
+        return new PointF(nx * TechTokens.MagnetMaxX, ny * TechTokens.MagnetMaxY);
     }
 }
 
@@ -193,6 +239,268 @@ internal static class TechDraw
             pen,
             left + width * 0.46f, top + height * 0.63f,
             left + width * 0.72f, top + height * 0.35f);
+    }
+
+    /// <summary>裁剪到圆角路径内绘制径向追光，光晕中心跟随指针。</summary>
+    public static void DrawSpotlight(
+        Graphics graphics,
+        GraphicsPath clipPath,
+        PointF center,
+        float radius,
+        Color color,
+        int alpha)
+    {
+        if (alpha <= 0 || clipPath.PointCount == 0)
+        {
+            return;
+        }
+
+        var state = graphics.Save();
+        try
+        {
+            graphics.SetClip(clipPath, CombineMode.Intersect);
+            using var glowPath = new GraphicsPath();
+            glowPath.AddEllipse(center.X - radius, center.Y - radius, radius * 2f, radius * 2f);
+            using var brush = new PathGradientBrush(glowPath)
+            {
+                CenterColor = Color.FromArgb(Math.Clamp(alpha, 0, 255), color),
+                SurroundColors = new[] { Color.FromArgb(0, color) }
+            };
+            graphics.FillPath(brush, glowPath);
+        }
+        finally
+        {
+            graphics.Restore(state);
+        }
+    }
+
+    /// <summary>沿圆角表面顶部内侧绘制向两端渐隐的高光细线，提供克制的材质层级。</summary>
+    public static void DrawTopHairline(
+        Graphics graphics,
+        GraphicsPath clipPath,
+        RectangleF bounds,
+        Color color,
+        int alpha)
+    {
+        if (alpha <= 0 || bounds.Width <= 4f)
+        {
+            return;
+        }
+
+        var state = graphics.Save();
+        try
+        {
+            graphics.SetClip(clipPath, CombineMode.Intersect);
+            var strip = new RectangleF(bounds.X, bounds.Y + 0.5f, bounds.Width, 1.5f);
+            using var brush = new LinearGradientBrush(strip, color, color, LinearGradientMode.Horizontal);
+            brush.InterpolationColors = new ColorBlend
+            {
+                Colors = new[] { Alpha(color, 0), Alpha(color, alpha), Alpha(color, 0) },
+                Positions = new[] { 0f, 0.5f, 1f }
+            };
+            graphics.FillRectangle(brush, strip);
+        }
+        finally
+        {
+            graphics.Restore(state);
+        }
+    }
+}
+
+/// <summary>
+/// 卡片/按钮的指针追光状态：递归订阅自身与子控件的鼠标移动，缓动光晕位置与强度，
+/// 离开后淡出并停止定时器；空闲时不产生任何开销。
+/// </summary>
+internal sealed class TechHoverSpotlight : IDisposable
+{
+    private readonly Control _owner;
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
+    private PointF _target;
+    private PointF _position;
+    private float _amount;
+    private bool _hover;
+    private bool _positioned;
+    private bool _disposed;
+
+    public TechHoverSpotlight(Control owner)
+    {
+        _owner = owner ?? throw new ArgumentNullException(nameof(owner));
+        _timer.Tick += (_, _) => Step();
+        Hook(_owner);
+        _owner.ControlAdded += OnOwnerControlAdded;
+        _owner.HandleCreated += OnOwnerHandleCreated;
+    }
+
+    public void Paint(Graphics graphics, GraphicsPath clipPath, Color color, int alpha)
+    {
+        if (_amount <= 0.01f || alpha <= 0)
+        {
+            return;
+        }
+
+        TechDraw.DrawSpotlight(
+            graphics,
+            clipPath,
+            _position,
+            TechTokens.HoverRadius,
+            color,
+            (int)Math.Round(alpha * _amount));
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _timer.Stop();
+        _timer.Dispose();
+        _owner.ControlAdded -= OnOwnerControlAdded;
+        _owner.HandleCreated -= OnOwnerHandleCreated;
+        Unhook(_owner);
+    }
+
+    private void OnOwnerControlAdded(object? sender, ControlEventArgs e) => Hook(e.Control);
+
+    private void OnOwnerHandleCreated(object? sender, EventArgs e) => Hook(_owner);
+
+    private void Hook(Control? control)
+    {
+        if (_disposed || control is null)
+        {
+            return;
+        }
+
+        control.MouseMove -= OnChildMouseMove;
+        control.MouseMove += OnChildMouseMove;
+        control.MouseLeave -= OnChildMouseLeave;
+        control.MouseLeave += OnChildMouseLeave;
+        foreach (Control child in control.Controls)
+        {
+            Hook(child);
+        }
+    }
+
+    private void Unhook(Control? control)
+    {
+        if (control is null)
+        {
+            return;
+        }
+
+        control.MouseMove -= OnChildMouseMove;
+        control.MouseLeave -= OnChildMouseLeave;
+        foreach (Control child in control.Controls)
+        {
+            Unhook(child);
+        }
+    }
+
+    private void OnChildMouseMove(object? sender, MouseEventArgs e)
+    {
+        if (_owner.IsDisposed || sender is not Control control)
+        {
+            return;
+        }
+
+        Track(_owner.PointToClient(control.PointToScreen(e.Location)));
+    }
+
+    private void OnChildMouseLeave(object? sender, EventArgs e)
+    {
+        if (_owner.IsDisposed)
+        {
+            return;
+        }
+
+        // 在卡片内部子控件之间移动时父控件也会收到 MouseLeave；以真实光标位置判断。
+        if (_owner.ClientRectangle.Contains(_owner.PointToClient(Cursor.Position)))
+        {
+            return;
+        }
+
+        _hover = false;
+        if (!TechMotion.Enabled)
+        {
+            _amount = 0f;
+            _owner.Invalidate();
+            return;
+        }
+
+        StartTimer();
+    }
+
+    private void Track(Point point)
+    {
+        _target = point;
+        if (!_positioned)
+        {
+            _position = point;
+            _positioned = true;
+        }
+
+        _hover = true;
+        if (!TechMotion.Enabled)
+        {
+            _amount = 1f;
+            _position = point;
+            _owner.Invalidate();
+            return;
+        }
+
+        StartTimer();
+    }
+
+    private void StartTimer()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _timer.Stop();
+        _timer.Start();
+    }
+
+    private void Step()
+    {
+        if (_disposed || _owner.IsDisposed)
+        {
+            _timer.Stop();
+            return;
+        }
+
+        var targetAmount = _hover ? 1f : 0f;
+        _amount += (targetAmount - _amount) * 0.24f;
+        _position = new PointF(
+            _position.X + (_target.X - _position.X) * 0.36f,
+            _position.Y + (_target.Y - _position.Y) * 0.36f);
+        var settled = Math.Abs(targetAmount - _amount) < 0.012f
+            && (!_hover
+                || (Math.Abs(_target.X - _position.X) < 0.6f
+                    && Math.Abs(_target.Y - _position.Y) < 0.6f));
+        if (settled)
+        {
+            _amount = targetAmount;
+            if (_hover)
+            {
+                _position = _target;
+            }
+
+            _timer.Stop();
+        }
+
+        // 透明子控件会以父级背景作为底，需要连同子控件一起重绘才能刷新光晕。
+        if (_owner.Controls.Count > 0)
+        {
+            _owner.Invalidate(true);
+        }
+        else
+        {
+            _owner.Invalidate();
+        }
     }
 }
 
@@ -445,7 +753,7 @@ internal class TechForm : Form
         TechDraw.FillBackdrop(e.Graphics, this);
 
         var borderRect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using var path = TechDraw.RoundedRect(borderRect, 14f);
+        using var path = TechDraw.RoundedRect(borderRect, TechTokens.RadiusWindow);
         using var border = new Pen(TechPalette.BorderSoft);
         e.Graphics.DrawPath(border, path);
     }
@@ -566,10 +874,14 @@ internal sealed class TechField : Panel
 internal sealed class TechButton : Button
 {
     private readonly System.Windows.Forms.Timer _animation = new() { Interval = 15 };
+    private readonly TechHoverSpotlight _spotlight;
     private bool _hover;
     private bool _pressed;
     private float _hoverAmount;
     private float _pressAmount;
+    private PointF _magnetTarget;
+    private float _magnetX;
+    private float _magnetY;
 
     public bool Primary { get; set; }
     public Color? Accent { get; set; }
@@ -594,6 +906,7 @@ internal sealed class TechButton : Button
         UseVisualStyleBackColor = false;
         TabStop = true;
         _animation.Tick += (_, _) => StepAnimation();
+        _spotlight = new TechHoverSpotlight(this);
     }
 
     protected override void OnMouseEnter(EventArgs e)
@@ -603,10 +916,21 @@ internal sealed class TechButton : Button
         base.OnMouseEnter(e);
     }
 
+    protected override void OnMouseMove(MouseEventArgs mevent)
+    {
+        base.OnMouseMove(mevent);
+        _magnetTarget = TechMotion.MagneticTarget(mevent.Location, Width, Height);
+        if (TechMotion.Enabled)
+        {
+            StartAnimation();
+        }
+    }
+
     protected override void OnMouseLeave(EventArgs e)
     {
         _hover = false;
         _pressed = false;
+        _magnetTarget = PointF.Empty;
         StartAnimation();
         base.OnMouseLeave(e);
     }
@@ -635,6 +959,7 @@ internal sealed class TechButton : Button
     {
         if (disposing)
         {
+            _spotlight.Dispose();
             _animation.Dispose();
         }
 
@@ -647,6 +972,8 @@ internal sealed class TechButton : Button
         {
             _hoverAmount = _hover ? 1f : 0f;
             _pressAmount = _pressed ? 1f : 0f;
+            _magnetX = _magnetTarget.X;
+            _magnetY = _magnetTarget.Y;
             Invalidate();
             return;
         }
@@ -662,12 +989,18 @@ internal sealed class TechButton : Button
         var pressTarget = _pressed && Enabled ? 1f : 0f;
         _hoverAmount += (hoverTarget - _hoverAmount) * 0.34f;
         _pressAmount += (pressTarget - _pressAmount) * 0.42f;
+        _magnetX += (_magnetTarget.X - _magnetX) * 0.3f;
+        _magnetY += (_magnetTarget.Y - _magnetY) * 0.3f;
 
         if (Math.Abs(hoverTarget - _hoverAmount) < 0.015f
-            && Math.Abs(pressTarget - _pressAmount) < 0.015f)
+            && Math.Abs(pressTarget - _pressAmount) < 0.015f
+            && Math.Abs(_magnetTarget.X - _magnetX) < 0.08f
+            && Math.Abs(_magnetTarget.Y - _magnetY) < 0.08f)
         {
             _hoverAmount = hoverTarget;
             _pressAmount = pressTarget;
+            _magnetX = _magnetTarget.X;
+            _magnetY = _magnetTarget.Y;
             _animation.Stop();
         }
 
@@ -684,7 +1017,7 @@ internal sealed class TechButton : Button
         e.Graphics.TranslateTransform(-Width / 2f, -Height / 2f);
 
         var rect = new RectangleF(1, 1, Width - 2.5f, Height - 2.5f);
-        using var path = TechDraw.RoundedRect(rect, 12f);
+        using var path = TechDraw.RoundedRect(rect, TechTokens.RadiusButtonSmall);
         var accent = Accent ?? TechPalette.Mint;
         Color textColor;
 
@@ -697,6 +1030,7 @@ internal sealed class TechButton : Button
             using var fill = new SolidBrush(fillColor);
             e.Graphics.FillPath(fill, path);
             textColor = TechPalette.AccentInk;
+            _spotlight.Paint(e.Graphics, path, Color.White, TechTokens.PrimarySpotlightAlpha);
         }
         else
         {
@@ -719,13 +1053,16 @@ internal sealed class TechButton : Button
                     ? accent
                     : TechDraw.Blend(TechPalette.Text, TechPalette.Mint, _hoverAmount))
                 : TechPalette.Dim;
+            _spotlight.Paint(e.Graphics, path, accent, TechTokens.SpotlightAlpha);
         }
 
+        var textRect = Rectangle.Round(rect);
+        textRect.Offset((int)Math.Round(_magnetX), (int)Math.Round(_magnetY));
         TextRenderer.DrawText(
             e.Graphics,
             Text,
             Font,
-            Rectangle.Round(rect),
+            textRect,
             textColor,
             TextFormatFlags.HorizontalCenter |
             TextFormatFlags.VerticalCenter |

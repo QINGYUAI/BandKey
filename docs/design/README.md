@@ -8,6 +8,31 @@
 > 2026-12 起，界面从“圆盘式信任仪表”调整为“扁平信任仪表盘”，三套主题保留。
 > 下文 1.6–1.8 的圆盘组件记录作为历史保留，当前实现见“扁平化改版”。
 
+## 克制质感微交互（2026-12-23）
+
+依据 ima 知识库中的设计资料（《抖音收藏-前端页面设计效果与动效总结-20261223》《设计前端灵感》
+《动效灵感词表》），按“设计系统先行 + 克制微交互”在现有扁平三主题上补充：
+
+- **设计系统 token**：Windows `TechTokens`（圆角、间距、追光半径/强度、磁吸上限）；Android
+  `BkRadius`、`BkSpace`、`BkMotion`（圆角、4dp 间距、动效时长/缓动/弹性）。
+- **卡片追光**：Windows `TechHoverSpotlight` 在卡片（含透明子控件区域）、就绪卡与操作按钮上
+  绘制跟随光标的径向光晕并拖尾淡出；Android `Modifier.techSpotlight` 在可点击卡片、主按钮与
+  NFC 磁贴上按按压位置绘制光晕并缓慢淡出。
+- **流体高亮**：Android 底部导航与分段控件改为单一高亮胶囊，位置弹性滑动，切换瞬间横向
+  拉伸到约 1.12 倍后回弹；底部导航外框改用上下渐变的细描边。
+- **错落浮现**：Android `Modifier.revealIn(index)` 以 45ms 递进错峰完成 320ms 淡入与
+  14dp 上浮；用于解锁主页、NFC 解锁主页、设备页主卡片与设置页前几组设置项。
+- **磁吸按钮**：Windows `TechButton` 与 `TechActionButton` 的图标/文字/箭头随光标轻微
+  偏移（最多 2.5 / 1.6px）并回弹，背景保持不动。
+- **材质层级**：卡片顶部增加一条向两端渐隐的高光细线（`TechDraw.DrawTopHairline` /
+  Compose `drawBehind`）；主按钮顶部追加白色高光。
+- 两端均遵守系统“减少动效”设置：关闭时直接显示终态。
+
+验证：`tools/UiPreview` 补齐当前构造函数并支持 `[which] [output] [theme] [hover]` 参数，
+渲染三主题控制中心与弹窗的常态/悬停态截图；Android `compileDebugKotlin`、`lintDebug`、
+`assembleDebug` 通过，并在 Pixel 8 Pro 模拟器上截屏验证主页、设备、设置、底部导航过渡与
+主按钮按压光晕。
+
 ## 文件
 
 - `design-board.html`：完整设计板，可直接在浏览器中打开。

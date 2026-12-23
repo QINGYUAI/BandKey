@@ -3,6 +3,7 @@ package com.bandkey.app
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -16,6 +17,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -44,11 +48,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -64,6 +70,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -77,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.min
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 enum class BkTheme(val preferenceKey: String, val title: String, val lightSystemBars: Boolean) {
     DAWN("dawn", "晨雾·清晰", true),
@@ -188,6 +196,44 @@ object Bk {
         Mint, Good -> AccentSoft
         else -> tone.copy(alpha = if (theme == BkTheme.DAWN) 0.1f else 0.13f)
     }
+
+    /** 按压追光强度：浅色主题更克制。 */
+    val spotlightAlpha: Float get() = if (theme == BkTheme.DAWN) 0.09f else 0.15f
+}
+
+/** 圆角刻度：卡片 18、按钮 16、输入 13、胶囊 999。 */
+object BkRadius {
+    val card = 18.dp
+    val cardCompact = 16.dp
+    val button = 16.dp
+    val field = 13.dp
+    val plate = 10.dp
+    val dock = 20.dp
+    val dockItem = 15.dp
+    val segment = 14.dp
+    val segmentItem = 10.dp
+}
+
+/** 4dp 间距刻度。 */
+object BkSpace {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 20.dp
+    val xxl = 24.dp
+}
+
+/** 动效刻度：只改透明度、平移、缩放，调用方需遵守 motionAllowed()。 */
+object BkMotion {
+    const val DurationFast = 160
+    const val DurationNormal = 240
+    const val RevealDuration = 320
+    const val RevealStaggerMs = 45L
+    val RevealRise = 14.dp
+    val EaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val SpringFluid = spring<Float>(dampingRatio = 0.74f, stiffness = 220f)
+    val SpringStretch = spring<Float>(dampingRatio = 0.5f, stiffness = 280f)
 }
 
 enum class MainTab(val label: String) {
@@ -278,7 +324,8 @@ fun BkBackground(
 fun TechCard(
     modifier: Modifier = Modifier,
     padding: Dp = 16.dp,
-    shape: RoundedCornerShape = RoundedCornerShape(18.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(BkRadius.card),
+    spotlight: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(
@@ -286,9 +333,122 @@ fun TechCard(
             .clip(shape)
             .background(Bk.Surface2)
             .border(1.dp, Bk.Line, shape)
+            .drawBehind {
+                // 顶部高光细线：中心向两端渐隐，提供克制的材质层级。
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Bk.LineStrong.copy(alpha = 0.55f),
+                            Color.Transparent
+                        ),
+                        startX = 0f,
+                        endX = size.width
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, 1.5.dp.toPx())
+                )
+            }
+            .techSpotlight(
+                shape = shape,
+                color = Bk.Mint,
+                enabled = spotlight,
+                intensity = Bk.spotlightAlpha
+            )
             .padding(padding),
         content = content
     )
+}
+
+/**
+ * 按压追光：手指按下处出现径向光晕并缓慢淡出；只观察事件不消费，
+ * 不拦截 clickable；系统关闭动效时直接切换终态。
+ */
+@Composable
+fun Modifier.techSpotlight(
+    shape: RoundedCornerShape,
+    color: Color,
+    enabled: Boolean = true,
+    intensity: Float = 0.14f
+): Modifier {
+    val motion = motionAllowed()
+    val scope = rememberCoroutineScope()
+    val glow = remember { Animatable(0f) }
+    val pressPosition = remember { mutableStateOf(Offset.Zero) }
+
+    return this
+        .clip(shape)
+        .pointerInput(enabled, color, intensity) {
+            if (!enabled) {
+                return@pointerInput
+            }
+
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                pressPosition.value = down.position
+                scope.launch {
+                    if (motion) {
+                        glow.animateTo(1f, tween(BkMotion.DurationFast))
+                    } else {
+                        glow.snapTo(1f)
+                    }
+                }
+                waitForUpOrCancellation()
+                scope.launch {
+                    if (motion) {
+                        glow.animateTo(0f, tween(420))
+                    } else {
+                        glow.snapTo(0f)
+                    }
+                }
+            }
+        }
+        .drawBehind {
+            val amount = glow.value
+            if (amount <= 0.01f) {
+                return@drawBehind
+            }
+
+            val radius = maxOf(size.width, size.height) * 0.92f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        color.copy(alpha = intensity * amount),
+                        color.copy(alpha = 0f)
+                    ),
+                    center = pressPosition.value,
+                    radius = radius
+                ),
+                radius = radius,
+                center = pressPosition.value
+            )
+        }
+}
+
+/**
+ * 错落浮现：内容首次出现时按 index 错峰淡入并上浮 14dp。
+ * 由 AnimatedContent 切换进入的新页面会重新播放；关闭动效时直接显示终态。
+ */
+@Composable
+fun Modifier.revealIn(index: Int): Modifier {
+    val motion = motionAllowed()
+    val progress = remember { Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (!motion) {
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+
+        delay(index * BkMotion.RevealStaggerMs)
+        progress.animateTo(
+            1f,
+            tween(BkMotion.RevealDuration, easing = BkMotion.EaseOut)
+        )
+    }
+    return graphicsLayer {
+        alpha = progress.value
+        translationY = (1f - progress.value) * BkMotion.RevealRise.toPx()
+    }
 }
 
 @Composable
@@ -342,47 +502,89 @@ fun SegmentedControl(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    val motion = motionAllowed()
+    val count = options.size.coerceAtLeast(1)
+    val position = remember { Animatable(selectedIndex.toFloat()) }
+    val stretch = remember { Animatable(1f) }
+    var lastIndex by remember { mutableStateOf(selectedIndex) }
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex == lastIndex) {
+            return@LaunchedEffect
+        }
+
+        lastIndex = selectedIndex
+        if (motion) {
+            launch {
+                stretch.snapTo(1.12f)
+                stretch.animateTo(1f, BkMotion.SpringStretch)
+            }
+            position.animateTo(selectedIndex.toFloat(), BkMotion.SpringFluid)
+        } else {
+            position.snapTo(selectedIndex.toFloat())
+            stretch.snapTo(1f)
+        }
+    }
+
+    val shape = RoundedCornerShape(BkRadius.segment)
+    Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(shape)
             .background(Bk.Field)
-            .border(1.dp, Bk.Line, RoundedCornerShape(14.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        options.forEachIndexed { index, label ->
-            val selected = index == selectedIndex
-            val background by animateColorAsState(
-                targetValue = if (selected) Bk.Surface else Color.Transparent,
-                animationSpec = tween(180),
-                label = "segment-bg"
-            )
-            val content by animateColorAsState(
-                targetValue = if (selected) Bk.Text else Bk.Muted,
-                animationSpec = tween(180),
-                label = "segment-text"
-            )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(background)
-                    .border(
-                        1.dp,
-                        if (selected) Bk.Line else Color.Transparent,
-                        RoundedCornerShape(10.dp)
-                    )
-                    .clickable { onSelect(index) }
-                    .padding(vertical = 9.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    color = content,
-                    fontSize = 12.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1
+            .border(1.dp, Bk.Line, shape)
+            .drawBehind {
+                val pad = 4.dp.toPx()
+                val gap = 4.dp.toPx()
+                val cell = (size.width - pad * 2f - gap * (count - 1)) / count
+                if (cell <= 0f) {
+                    return@drawBehind
+                }
+
+                val center = pad + position.value * (cell + gap) + cell / 2f
+                val width = cell * stretch.value
+                val corner = CornerRadius(BkRadius.segmentItem.toPx())
+                drawRoundRect(
+                    color = Bk.Surface,
+                    topLeft = Offset(center - width / 2f, pad),
+                    size = Size(width, size.height - pad * 2f),
+                    cornerRadius = corner
                 )
+                drawRoundRect(
+                    color = Bk.Line,
+                    topLeft = Offset(center - width / 2f, pad),
+                    size = Size(width, size.height - pad * 2f),
+                    cornerRadius = corner,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
+            .padding(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            options.forEachIndexed { index, label ->
+                val selected = index == selectedIndex
+                val content by animateColorAsState(
+                    targetValue = if (selected) Bk.Text else Bk.Muted,
+                    animationSpec = tween(BkMotion.DurationFast),
+                    label = "segment-text"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(BkRadius.segmentItem))
+                        .clickable { onSelect(index) }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = content,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
@@ -884,13 +1086,19 @@ fun PrimaryAction(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(BkRadius.button))
             .background(fill)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
                 enabled = enabled && !busy,
                 onClick = onClick
+            )
+            .techSpotlight(
+                shape = RoundedCornerShape(BkRadius.button),
+                color = Bk.AccentInk,
+                enabled = enabled && !busy,
+                intensity = 0.22f
             )
             .padding(horizontal = 18.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
@@ -1017,50 +1225,104 @@ fun BottomNav(
     onSelect: (MainTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    val motion = motionAllowed()
+    val tabs = MainTab.entries
+    val count = tabs.size
+    val selectedIndex = tabs.indexOf(selected).coerceAtLeast(0)
+    val position = remember { Animatable(selectedIndex.toFloat()) }
+    val stretch = remember { Animatable(1f) }
+    var lastIndex by remember { mutableStateOf(selectedIndex) }
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex == lastIndex) {
+            return@LaunchedEffect
+        }
+
+        lastIndex = selectedIndex
+        if (motion) {
+            launch {
+                stretch.snapTo(1.14f)
+                stretch.animateTo(1f, BkMotion.SpringStretch)
+            }
+            position.animateTo(selectedIndex.toFloat(), BkMotion.SpringFluid)
+        } else {
+            position.snapTo(selectedIndex.toFloat())
+            stretch.snapTo(1f)
+        }
+    }
+
+    val shape = RoundedCornerShape(BkRadius.dock)
+    Box(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(shape)
             .background(Bk.Surface2)
-            .padding(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .border(
+                1.dp,
+                Brush.verticalGradient(listOf(Bk.LineStrong, Bk.Line)),
+                shape
+            )
+            .drawBehind {
+                val pad = 5.dp.toPx()
+                val gap = 4.dp.toPx()
+                val cell = (size.width - pad * 2f - gap * (count - 1)) / count
+                if (cell <= 0f) {
+                    return@drawBehind
+                }
+
+                val center = pad + position.value * (cell + gap) + cell / 2f
+                val width = cell * stretch.value
+                val corner = CornerRadius(BkRadius.dockItem.toPx())
+                drawRoundRect(
+                    color = Bk.AccentSoft,
+                    topLeft = Offset(center - width / 2f, pad),
+                    size = Size(width, size.height - pad * 2f),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = Bk.Mint.copy(alpha = 0.22f),
+                    topLeft = Offset(center - width / 2f, pad),
+                    size = Size(width, size.height - pad * 2f),
+                    cornerRadius = corner,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
+            .padding(5.dp)
     ) {
-        MainTab.entries.forEach { tab ->
-            val active = tab == selected
-            val background by animateColorAsState(
-                targetValue = if (active) Bk.AccentSoft else Color.Transparent,
-                animationSpec = tween(180),
-                label = "nav-bg"
-            )
-            val content by animateColorAsState(
-                targetValue = if (active) Bk.Mint else Bk.Muted,
-                animationSpec = tween(180),
-                label = "nav-content"
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(background)
-                    .clickable { onSelect(tab) }
-                    .padding(vertical = 9.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                BkIcon(
-                    glyph = when (tab) {
-                        MainTab.UNLOCK -> BkGlyph.LOCK
-                        MainTab.DEVICES -> BkGlyph.PHONE
-                        MainTab.SETTINGS -> BkGlyph.SETTINGS
-                    },
-                    tint = content,
-                    modifier = Modifier.size(18.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            tabs.forEach { tab ->
+                val active = tab == selected
+                val content by animateColorAsState(
+                    targetValue = if (active) Bk.Mint else Bk.Muted,
+                    animationSpec = tween(BkMotion.DurationFast),
+                    label = "nav-content"
                 )
-                Text(
-                    text = tab.label,
-                    color = content,
-                    fontSize = 10.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(BkRadius.dockItem))
+                        .clickable { onSelect(tab) }
+                        .padding(vertical = 9.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    BkIcon(
+                        glyph = when (tab) {
+                            MainTab.UNLOCK -> BkGlyph.LOCK
+                            MainTab.DEVICES -> BkGlyph.PHONE
+                            MainTab.SETTINGS -> BkGlyph.SETTINGS
+                        },
+                        tint = content,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = tab.label,
+                        color = content,
+                        fontSize = 10.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
             }
         }
     }

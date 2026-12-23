@@ -7,9 +7,11 @@ namespace BandKeyTray;
 
 internal class TechCard : Panel
 {
+    private readonly TechHoverSpotlight _spotlight;
+
     public Color CardColor { get; set; } = TechPalette.SurfaceAlt;
     public Color OutlineColor { get; set; } = TechPalette.BorderSoft;
-    public int Radius { get; set; } = 16;
+    public int Radius { get; set; } = TechTokens.RadiusCard;
 
     public TechCard()
     {
@@ -22,6 +24,17 @@ internal class TechCard : Panel
             true);
         BackColor = Color.Transparent;
         DoubleBuffered = true;
+        _spotlight = new TechHoverSpotlight(this);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _spotlight.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -33,6 +46,7 @@ internal class TechCard : Panel
         using var path = TechDraw.RoundedRect(rect, Radius);
         using var fill = new SolidBrush(CardColor);
         e.Graphics.FillPath(fill, path);
+        PaintGlow(e.Graphics, path, rect);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -43,8 +57,20 @@ internal class TechCard : Panel
         using var path = TechDraw.RoundedRect(rect, Radius);
         using var fill = new SolidBrush(CardColor);
         e.Graphics.FillPath(fill, path);
+        PaintGlow(e.Graphics, path, rect);
         using var border = new Pen(OutlineColor);
         e.Graphics.DrawPath(border, path);
+    }
+
+    private void PaintGlow(Graphics graphics, GraphicsPath path, RectangleF rect)
+    {
+        TechDraw.DrawTopHairline(
+            graphics,
+            path,
+            rect,
+            TechTokens.HairlineColor,
+            TechTokens.HairlineAlpha);
+        _spotlight.Paint(graphics, path, TechPalette.Mint, TechTokens.SpotlightAlpha);
     }
 }
 
@@ -205,6 +231,7 @@ internal sealed class TechMetric : Control
 
 internal sealed class TechReadyCard : Control
 {
+    private readonly TechHoverSpotlight _spotlight;
     private string _title = "正在检查解锁链路";
     private string _detail = "正在读取服务与凭据状态";
     private string _score = "0 / 3";
@@ -261,6 +288,17 @@ internal sealed class TechReadyCard : Control
             true);
         BackColor = Color.Transparent;
         Height = 80;
+        _spotlight = new TechHoverSpotlight(this);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _spotlight.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -268,7 +306,7 @@ internal sealed class TechReadyCard : Control
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         TechDraw.FillBackdrop(e.Graphics, this);
         var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using var path = TechDraw.RoundedRect(rect, 16f);
+        using var path = TechDraw.RoundedRect(rect, TechTokens.RadiusCard);
         var good = _tone == TechPalette.Mint || _tone == TechPalette.Success;
         var soft = good
             ? TechPalette.AccentSoft
@@ -277,6 +315,14 @@ internal sealed class TechReadyCard : Control
         {
             e.Graphics.FillPath(fill, path);
         }
+
+        TechDraw.DrawTopHairline(
+            e.Graphics,
+            path,
+            rect,
+            TechTokens.HairlineColor,
+            TechTokens.HairlineAlpha);
+        _spotlight.Paint(e.Graphics, path, _tone, TechTokens.SpotlightAlpha);
 
         var plateRect = new RectangleF(16, Height / 2f - 22f, 44, 44);
         using (var platePath = TechDraw.RoundedRect(plateRect, 14f))
@@ -1274,10 +1320,14 @@ internal enum TechActionGlyph
 internal sealed class TechActionButton : Button
 {
     private readonly System.Windows.Forms.Timer _animation = new() { Interval = 15 };
+    private readonly TechHoverSpotlight _spotlight;
     private bool _hover;
     private bool _pressed;
     private float _hoverAmount;
     private float _pressAmount;
+    private PointF _magnetTarget;
+    private float _magnetX;
+    private float _magnetY;
     private string? _subText;
     private Color? _accent;
 
@@ -1323,6 +1373,7 @@ internal sealed class TechActionButton : Button
         Height = 56;
         UseVisualStyleBackColor = false;
         _animation.Tick += (_, _) => StepAnimation();
+        _spotlight = new TechHoverSpotlight(this);
     }
 
     protected override void OnMouseEnter(EventArgs e)
@@ -1332,10 +1383,21 @@ internal sealed class TechActionButton : Button
         base.OnMouseEnter(e);
     }
 
+    protected override void OnMouseMove(MouseEventArgs mevent)
+    {
+        base.OnMouseMove(mevent);
+        _magnetTarget = TechMotion.MagneticTarget(mevent.Location, Width, Height);
+        if (TechMotion.Enabled)
+        {
+            StartAnimation();
+        }
+    }
+
     protected override void OnMouseLeave(EventArgs e)
     {
         _hover = false;
         _pressed = false;
+        _magnetTarget = PointF.Empty;
         StartAnimation();
         base.OnMouseLeave(e);
     }
@@ -1364,6 +1426,7 @@ internal sealed class TechActionButton : Button
     {
         if (disposing)
         {
+            _spotlight.Dispose();
             _animation.Dispose();
         }
 
@@ -1376,6 +1439,8 @@ internal sealed class TechActionButton : Button
         {
             _hoverAmount = _hover ? 1f : 0f;
             _pressAmount = _pressed ? 1f : 0f;
+            _magnetX = _magnetTarget.X;
+            _magnetY = _magnetTarget.Y;
             Invalidate();
             return;
         }
@@ -1390,11 +1455,17 @@ internal sealed class TechActionButton : Button
         var pressTarget = _pressed && Enabled ? 1f : 0f;
         _hoverAmount += (hoverTarget - _hoverAmount) * 0.34f;
         _pressAmount += (pressTarget - _pressAmount) * 0.42f;
+        _magnetX += (_magnetTarget.X - _magnetX) * 0.3f;
+        _magnetY += (_magnetTarget.Y - _magnetY) * 0.3f;
         if (Math.Abs(hoverTarget - _hoverAmount) < 0.015f
-            && Math.Abs(pressTarget - _pressAmount) < 0.015f)
+            && Math.Abs(pressTarget - _pressAmount) < 0.015f
+            && Math.Abs(_magnetTarget.X - _magnetX) < 0.08f
+            && Math.Abs(_magnetTarget.Y - _magnetY) < 0.08f)
         {
             _hoverAmount = hoverTarget;
             _pressAmount = pressTarget;
+            _magnetX = _magnetTarget.X;
+            _magnetY = _magnetTarget.Y;
             _animation.Stop();
         }
 
@@ -1416,14 +1487,27 @@ internal sealed class TechActionButton : Button
 
         if (primary)
         {
-            using var path = TechDraw.RoundedRect(rect, 15f);
+            using var path = TechDraw.RoundedRect(rect, TechTokens.RadiusButton);
             var fillColor = TechDraw.Blend(
                 TechPalette.Mint,
                 TechPalette.MintDeep,
                 _hoverAmount * 0.18f + _pressAmount * 0.2f);
             using var fill = new SolidBrush(fillColor);
             e.Graphics.FillPath(fill, path);
+            TechDraw.DrawTopHairline(
+                e.Graphics,
+                path,
+                rect,
+                Color.White,
+                TechTokens.HairlineAlpha);
+            _spotlight.Paint(
+                e.Graphics,
+                path,
+                Color.White,
+                TechTokens.PrimarySpotlightAlpha);
 
+            var state = e.Graphics.Save();
+            e.Graphics.TranslateTransform((float)Math.Round(_magnetX), (float)Math.Round(_magnetY));
             DrawGlyph(e.Graphics, TechPalette.AccentInk, 20, Height / 2f);
             DrawText(
                 e.Graphics,
@@ -1437,10 +1521,11 @@ internal sealed class TechActionButton : Button
                 new Rectangle(Width - 36, 0, 24, Height),
                 Color.FromArgb(210, TechPalette.AccentInk),
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            e.Graphics.Restore(state);
         }
         else
         {
-            using var path = TechDraw.RoundedRect(rect, 14f);
+            using var path = TechDraw.RoundedRect(rect, TechTokens.RadiusButton);
             var baseFill = TechDraw.Blend(
                 TechPalette.SurfaceAlt,
                 accent,
@@ -1456,8 +1541,12 @@ internal sealed class TechActionButton : Button
                 e.Graphics.DrawPath(border, path);
             }
 
+            _spotlight.Paint(e.Graphics, path, accent, TechTokens.SpotlightAlpha);
+
+            var state = e.Graphics.Save();
+            e.Graphics.TranslateTransform((float)Math.Round(_magnetX), (float)Math.Round(_magnetY));
             var iconPlate = new RectangleF(12, Height / 2f - 16f, 32, 32);
-            using var iconPlatePath = TechDraw.RoundedRect(iconPlate, 10f);
+            using var iconPlatePath = TechDraw.RoundedRect(iconPlate, TechTokens.RadiusPlate);
             var plateFill = accent == TechPalette.Mint || accent == TechPalette.Success
                 ? TechPalette.AccentSoft
                 : TechDraw.Blend(TechPalette.SurfaceAlt, accent, 0.12f);
@@ -1472,6 +1561,7 @@ internal sealed class TechActionButton : Button
                 Enabled ? TechPalette.Text : TechPalette.Dim,
                 TechPalette.Muted,
                 54);
+            e.Graphics.Restore(state);
         }
 
         if (Focused && ShowFocusCues)
