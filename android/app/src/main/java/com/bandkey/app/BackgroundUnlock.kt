@@ -199,7 +199,7 @@ object BackgroundUnlock {
         val deadline = System.currentTimeMillis() + 12_000
         while (System.currentTimeMillis() < deadline) {
             val status = try {
-                client.unlockStatus(requestId)
+                client.unlockStatus(requestId, deviceId)
             } catch (e: ProtocolException) {
                 if (e.message.orEmpty().contains("unknown_type")) {
                     return submitted(requestId)

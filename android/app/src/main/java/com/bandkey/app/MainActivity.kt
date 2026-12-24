@@ -822,12 +822,13 @@ private fun BandKeyScreen(
 
     suspend fun awaitUnlockOutcome(
         client: ProtocolClient,
-        requestId: Long
+        requestId: Long,
+        deviceId: String
     ): Pair<String, String?> {
         val deadline = System.currentTimeMillis() + 12_000
         while (System.currentTimeMillis() < deadline) {
             val response = try {
-                client.unlockStatus(requestId)
+                client.unlockStatus(requestId, deviceId)
             } catch (e: ProtocolException) {
                 if (e.message.orEmpty().contains("unknown_type")) {
                     return "submitted" to null
@@ -884,7 +885,7 @@ private fun BandKeyScreen(
                         throw ProtocolException("bad_response: 电脑没有返回解锁请求编号")
                     }
 
-                    val (state, error) = awaitUnlockOutcome(client, requestId)
+                    val (state, error) = awaitUnlockOutcome(client, requestId, deviceId)
                     outcomeState = state
                     if (state == "failed") {
                         throw ProtocolException("unlock_failed:${error ?: "logon_failure"}")
@@ -945,7 +946,8 @@ private fun BandKeyScreen(
     fun refreshReceiptOutcome() {
         val current = receipt ?: return
         val requestId = current.requestId ?: return
-        if (busy) {
+        val currentDeviceId = deviceId
+        if (currentDeviceId.isBlank() || busy) {
             return
         }
 
@@ -954,7 +956,7 @@ private fun BandKeyScreen(
             receiptNotice = ""
             try {
                 runWithTransport { client ->
-                    val payload = client.unlockStatus(requestId).getJSONObject("payload")
+                    val payload = client.unlockStatus(requestId, currentDeviceId).getJSONObject("payload")
                     if (receipt?.requestId != requestId) {
                         return@runWithTransport
                     }

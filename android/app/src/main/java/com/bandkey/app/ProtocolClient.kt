@@ -219,11 +219,13 @@ class ProtocolClient(private val transport: Transport) : Closeable {
         )
     }
 
-    suspend fun unlockStatus(requestId: Long): JSONObject {
+    suspend fun unlockStatus(requestId: Long, deviceId: String): JSONObject {
         return request(
             "unlock_status_result",
             "unlock_status",
-            JSONObject().put("requestId", requestId)
+            JSONObject()
+                .put("requestId", requestId)
+                .put("deviceId", deviceId)
         )
     }
 
