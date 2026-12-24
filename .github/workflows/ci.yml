@@ -25,6 +25,9 @@ jobs:
       - name: Build Windows service
         run: dotnet build windows/BandKeyService/BandKeyService.csproj -c Release --nologo
 
+      - name: Run service unit tests
+        run: dotnet test windows/BandKeyService.Tests/BandKeyService.Tests.csproj -c Release --nologo
+
       - name: Build Windows tray
         run: dotnet build windows/BandKeyTray/BandKeyTray.csproj -c Release --nologo
 
