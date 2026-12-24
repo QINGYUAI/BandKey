@@ -702,7 +702,7 @@ public sealed class UsbKeyWatcher : IAsyncDisposable
                         var requestId = _autoUnlock.RequestAutoUnlock();
                         if (requestId > 0)
                         {
-                            _outcomes.MarkAccepted(requestId);
+                            _outcomes.MarkAccepted(requestId, null);
                             _activity.RecordUsb(current.Name);
 
                             // 记录最近使用时间失败不能中断消费，否则同一插入会再次触发。

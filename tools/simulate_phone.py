@@ -192,7 +192,7 @@ async def main() -> None:
             while True:
                 await ws.send(json.dumps({
                     "type": "unlock_status",
-                    "payload": {"requestId": request_id},
+                    "payload": {"requestId": request_id, "deviceId": device_id},
                 }))
                 unlock_status = json.loads(await ws.recv())
                 state = unlock_status.get("payload", {}).get("state")

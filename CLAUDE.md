@@ -17,6 +17,7 @@ BandKey 用 Android 手机或 NFC 卡解锁 Windows。Git 仓库根目录是 `ba
 $dotnet = "$env:USERPROFILE\.dotnet10\dotnet.exe"
 & $dotnet build windows\BandKeyService\BandKeyService.csproj -c Release
 & $dotnet build windows\BandKeyTray\BandKeyTray.csproj -c Release
+& $dotnet test windows\BandKeyService.Tests\BandKeyService.Tests.csproj -c Release --nologo
 powershell -ExecutionPolicy Bypass -File windows\BandKeyCredentialProvider\build.ps1
 powershell -ExecutionPolicy Bypass -File android\build.ps1
 powershell -ExecutionPolicy Bypass -File android\build.ps1 assembleRelease
@@ -28,7 +29,9 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1 assembleRelease
 `windows\BandKeyCredentialProvider\build\Release\BandKeyCredentialProvider.dll`。
 
 测试脚本直接运行 `windows\BandKeyService\bin\Release\net10.0\BandKeyService.dll`，
-因此先构建 Release 服务。没有单元测试框架；“跑单个测试”就是运行对应脚本或参数：
+因此先构建 Release 服务。服务端核心逻辑（解锁验签与 nonce 持久化、解锁结果状态机、
+自动解锁状态、U 盘卷标识）使用 xUnit 单元测试项目 `windows\BandKeyService.Tests`，
+“跑单个测试”用 `dotnet test ... --filter FullyQualifiedName~<方法名>`；其余为脚本测试：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\e2e_test.ps1
@@ -50,8 +53,10 @@ BLE 自检：
 & $dotnet run --project tools\BleProbe -c Release -- --framing
 ```
 
-CI（`.github/workflows/ci.yml`）在 Windows 上构建服务/托盘/CP 并运行
-`security_regression_test.py`；在 Linux 上运行 Android `compileDebugKotlin lintDebug`。
+CI（`.github/workflows/ci.yml`）在 Windows 上构建服务/托盘/CP，运行服务单元测试
+（`dotnet test windows/BandKeyService.Tests/BandKeyService.Tests.csproj -c Release --nologo`）、
+`security_regression_test.py`、`UsbKeyProbe` 与 `usb_key_test.ps1`；在 Linux 上运行 Android
+`compileDebugKotlin lintDebug`。
 
 ## 架构
 
@@ -70,7 +75,8 @@ BandKeyTray ──BandKeyTrayPipe JSON 命令──▶ BandKeyService（管理�
   `BandKeyTrayPipe` 的 `RPC` 命令转给服务。
 - **可信链路**：配对时电脑用持久化的 ECDSA P-256 身份私钥签名挑战/成功响应，手机
   核对 16 位指纹后保存授权；解锁时手机私钥签名 `unlock:<deviceId>:<nonce>:<timestamp>`，
-  服务校验设备公钥、±120 秒时间窗和 5 分钟 nonce 缓存。配对窗口必须由托盘显式开启
+  服务校验设备公钥、±120 秒时间窗和 5 分钟 nonce 缓存；nonce 缓存持久化到数据目录的
+  `nonces.json`（重启后仍拒绝重放，损坏时降级为空缓存）。配对窗口必须由托盘显式开启
   5 分钟，PIN 只在电脑显示。相关：`PairingManager.cs`、`ServerIdentity.cs`、
   `UnlockVerifier.cs`、`PairingProtocol.cs`。
 - **三条命名管道**：`BandKeyPipe` 仅 SYSTEM，服务与 CP 之间使用行协议
@@ -78,8 +84,11 @@ BandKeyTray ──BandKeyTrayPipe JSON 命令──▶ BandKeyService（管理�
   `UNLOCK_RESULT` / `PASSWORD_FAILED`)；`BandKeyTrayPipe` 使用 JSON `cmd` 命令并校验
   客户端身份必须匹配当前控制台用户；`BandKeyUnlock` 仅保留给旧版 CP。
 - **解锁状态机**：`AutoUnlockState` 为一次请求打开 90 秒投递窗口；
-  `UnlockOutcomeStore` 维护 `accepted → submitted → succeeded/failed` 单向状态。
-  CP 断开后有 8 秒宽限期，120 秒无结果收敛为 `outcome_timeout`；CP 还会把结果原子
+  `UnlockOutcomeStore` 维护 `accepted → submitted → succeeded/failed` 单向状态，并在
+  `accepted` 时记录发起设备。`unlock_status` 必须携带与发起者一致的 `deviceId`：
+  缺失或空白返回 `bad_request`；记录不存在、不匹配或由 U 盘触发（无发起设备）统一返回
+  `state=unknown`、`error=unknown_request`。该绑定仅明文比较、不是签名认证，因此不升协议
+  版本。CP 断开后有 8 秒宽限期，120 秒无结果收敛为 `outcome_timeout`；CP 还会把结果原子
   写入 `C:\ProgramData\BandKey\outcomes\<requestId>.result` 供服务补收。
   `unlock_result.ok=true` 只表示请求已验签并投递，最终结果必须查 `unlock_status`。
 - **凭据**：托盘通过管理管道提交 Windows 账户密码，服务用 `LogonUser` 验证后以
@@ -95,7 +104,7 @@ BandKeyTray ──BandKeyTrayPipe JSON 命令──▶ BandKeyService（管理�
 `windows/BandKeyService/Messages.cs`、`android/.../ProtocolClient.kt`、
 `tools/simulate_phone.py`、`tools/pairing_protocol.py` 以及 `docs/protocol*.md`。
 
-运行时数据在 `C:\ProgramData\BandKey`（托盘日志在
+运行时数据在 `C:\ProgramData\BandKey`（含 `nonces.json`、`outcomes\`；托盘日志在
 `%LOCALAPPDATA%\BandKey\tray.log`）。端口：WebSocket 23234，LAN TCP 47321，
 UDP 发现 47322。
 

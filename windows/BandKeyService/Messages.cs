@@ -34,7 +34,7 @@ public sealed record UnlockRequest(
     string? Signature,
     string? Method,
     string? KeyHint);
-public sealed record UnlockStatusRequest(long RequestId);
+public sealed record UnlockStatusRequest(long RequestId, string? DeviceId);
 public sealed record PairChallengeResponse(
     string PairingId,
     string ServerPublicKey,
