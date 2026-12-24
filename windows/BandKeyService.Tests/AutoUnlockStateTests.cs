@@ -57,15 +57,13 @@ public sealed class AutoUnlockStateTests
     [Fact]
     public void PasswordFailureBlocksReadyUntilCleared()
     {
-        // baseReady 表示“已配对设备存在且凭据可用”；凭据被系统拒绝后随之变为不可用。
-        var credentialUsable = true;
-        var state = new AutoUnlockState(() => credentialUsable);
+        // baseReady 保持为 true，验证凭据被拒时的拦截完全由 AutoUnlockState 自己负责。
+        var state = new AutoUnlockState(() => true);
 
         Assert.Equal(1, state.RequestAutoUnlock());
         Assert.True(state.UnlockReady);
 
         state.MarkPasswordFailed();
-        credentialUsable = false;
 
         Assert.True(state.CredentialRejected);
         Assert.False(state.UnlockReady);
@@ -73,7 +71,6 @@ public sealed class AutoUnlockStateTests
         Assert.Equal(0, state.RequestAutoUnlock());
         Assert.False(state.TryAcknowledge(1));
 
-        credentialUsable = true;
         state.ClearPasswordFailure();
 
         Assert.False(state.CredentialRejected);

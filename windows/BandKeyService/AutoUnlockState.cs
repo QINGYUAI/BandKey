@@ -64,6 +64,14 @@ public sealed class AutoUnlockState
     /// </summary>
     public long RequestAutoUnlock()
     {
+        lock (_gate)
+        {
+            if (_credentialRejected)
+            {
+                return 0;
+            }
+        }
+
         if (!_baseReady())
         {
             return 0;
@@ -72,6 +80,12 @@ public sealed class AutoUnlockState
         long requestId;
         lock (_gate)
         {
+            // baseReady 在锁外求值，重新确认期间凭据未被并发标记为已拒绝。
+            if (_credentialRejected)
+            {
+                return 0;
+            }
+
             _windowUntil = DateTime.UtcNow + AutoUnlockWindow;
             _deliveryPending = true;
             requestId = ++_version;
