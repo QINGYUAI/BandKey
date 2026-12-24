@@ -562,7 +562,7 @@ Run("watcher-triggers-once", () => {
     Assert(requests == 1, "requests " + requests);
     var requestId = auto.PendingAutoUnlockRequestId;
     Assert(requestId is not null, "pending request missing");
-    Assert(outcomes.Snapshot(requestId!.Value)?.State == UnlockOutcomeStore.Accepted, "outcome not accepted");
+    Assert(outcomes.Latest()?.State == UnlockOutcomeStore.Accepted, "outcome not accepted");
     Assert(store.FindByKeyId(HexId(101))!.LastUsedAt is not null, "touch missing");
     Assert(activity.Snapshot().LastUnlockMethod == "usb", "activity " + activity.Snapshot().LastUnlockMethod);
 

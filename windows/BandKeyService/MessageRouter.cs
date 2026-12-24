@@ -185,7 +185,7 @@ public static class MessageRouter
                     }
 
                     context.Activity.Record(request);
-                    context.Outcomes.MarkAccepted(requestId);
+                    context.Outcomes.MarkAccepted(requestId, request.DeviceId!.Trim());
                     return Ok(MessageTypes.UnlockResult, new UnlockResultResponse(
                         true,
                         null,
@@ -198,9 +198,14 @@ public static class MessageRouter
                 case MessageTypes.UnlockStatus:
                 {
                     var request = Deserialize<UnlockStatusRequest>(payload);
-                    var status = request is null || request.RequestId <= 0
+                    if (request is null || string.IsNullOrWhiteSpace(request.DeviceId))
+                    {
+                        return Error("bad_request", "缺少 deviceId");
+                    }
+
+                    var status = request.RequestId <= 0
                         ? null
-                        : context.Outcomes.Snapshot(request.RequestId);
+                        : context.Outcomes.Snapshot(request.RequestId, request.DeviceId.Trim());
 
                     if (status is null)
                     {

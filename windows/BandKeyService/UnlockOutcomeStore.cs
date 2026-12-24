@@ -38,20 +38,33 @@ public sealed class UnlockOutcomeStore
         }
     }
 
-    public void MarkAccepted(long requestId) => Update(requestId, Accepted, null, false);
+    public void MarkAccepted(long requestId, string? deviceId)
+        => Update(requestId, Accepted, null, false, deviceId);
 
     public void MarkSubmitted(long requestId) => Update(requestId, Submitted, null, false);
 
     public void MarkCompleted(long requestId, bool success, string? error)
         => Update(requestId, success ? Succeeded : Failed, error, true);
 
-    public UnlockOutcomeSnapshot? Snapshot(long requestId)
+    public UnlockOutcomeSnapshot? Snapshot(long requestId, string? deviceId)
     {
         ProcessJournal();
+
+        if (string.IsNullOrWhiteSpace(deviceId))
+        {
+            return null;
+        }
 
         lock (_gate)
         {
             if (!_entries.TryGetValue(requestId, out var entry))
+            {
+                return null;
+            }
+
+            // 只有发起设备能查询自己的请求；U 盘触发等无归属设备的记录不可被查询。
+            if (string.IsNullOrWhiteSpace(entry.DeviceId)
+                || !string.Equals(entry.DeviceId, deviceId, StringComparison.Ordinal))
             {
                 return null;
             }
@@ -225,7 +238,12 @@ public sealed class UnlockOutcomeStore
         }
     }
 
-    private void Update(long requestId, string state, string? error, bool completed)
+    private void Update(
+        long requestId,
+        string state,
+        string? error,
+        bool completed,
+        string? deviceId = null)
     {
         if (requestId <= 0)
         {
@@ -236,8 +254,14 @@ public sealed class UnlockOutcomeStore
         {
             if (!_entries.TryGetValue(requestId, out var entry))
             {
-                entry = new Entry();
+                entry = new Entry { DeviceId = deviceId };
                 _entries[requestId] = entry;
+            }
+
+            // 归属设备在 accepted 时写入；即使 submitted 先到、accepted 后到也保留绑定。
+            if (string.Equals(state, Accepted, StringComparison.Ordinal))
+            {
+                entry.DeviceId = deviceId;
             }
 
             if (entry.Completed)
@@ -320,6 +344,7 @@ public sealed class UnlockOutcomeStore
 
     private sealed class Entry
     {
+        public string? DeviceId { get; set; }
         public string State { get; set; } = UnlockOutcomeStore.Unknown;
         public string? Error { get; set; }
         public bool Completed { get; set; }
