@@ -54,6 +54,37 @@ foreach ($pair in @(
     }
 }
 
+function Assert-NoDevReleaseArguments {
+    $offenders = @()
+
+    $installerDir = Join-Path $root 'installer'
+    if (Test-Path -LiteralPath $installerDir) {
+        $installerFiles = Get-ChildItem -LiteralPath $installerDir -Recurse -File |
+            Where-Object { $_.Extension -in '.iss', '.ps1', '.cmd', '.txt' }
+        foreach ($file in $installerFiles) {
+            if ((Get-Content -Raw -LiteralPath $file.FullName) -match '(?i)--dev\b') {
+                $offenders += $file.FullName
+            }
+        }
+    }
+
+    foreach ($relativePath in @(
+            'windows\BandKeyTray\ServiceApi.cs',
+            'windows\BandKeyTray\Program.cs')) {
+        $path = Join-Path $root $relativePath
+        if ((Test-Path -LiteralPath $path) -and
+            ((Get-Content -Raw -LiteralPath $path) -match '(?i)"--dev"')) {
+            $offenders += $path
+        }
+    }
+
+    if ($offenders.Count -gt 0) {
+        throw "Release arguments must not include --dev: $($offenders -join ', ')"
+    }
+}
+
+Assert-NoDevReleaseArguments
+
 $dotnet = @(
     (Join-Path $env:USERPROFILE '.dotnet10\dotnet.exe'),
     (Join-Path $env:USERPROFILE '.dotnet\dotnet.exe')
