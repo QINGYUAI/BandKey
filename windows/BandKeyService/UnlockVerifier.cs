@@ -1,5 +1,6 @@
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 namespace BandKeyService;
 
@@ -7,11 +8,19 @@ public sealed class UnlockVerifier
 {
     private static readonly TimeSpan MaxSkew = TimeSpan.FromSeconds(120);
     private const long NonceTtlSeconds = 300;
+    private const int MaxPersistedNonces = 4096;
 
     private readonly DeviceStore _store;
-    private readonly ConcurrentDictionary<string, long> _nonces = new();
+    private readonly string? _nonceFilePath;
+    private readonly Dictionary<string, long> _nonces;
+    private readonly object _gate = new();
 
-    public UnlockVerifier(DeviceStore store) => _store = store;
+    public UnlockVerifier(DeviceStore store, string? nonceFilePath = null)
+    {
+        _store = store;
+        _nonceFilePath = string.IsNullOrWhiteSpace(nonceFilePath) ? null : nonceFilePath;
+        _nonces = LoadNonces(_nonceFilePath);
+    }
 
     public (bool Ok, string Error) Verify(UnlockRequest request)
     {
@@ -65,10 +74,18 @@ public sealed class UnlockVerifier
             return (false, "bad_signature");
         }
 
-        PruneNonces(now.ToUnixTimeSeconds());
-        if (!_nonces.TryAdd(request.Nonce, now.ToUnixTimeSeconds()))
+        var nowSeconds = now.ToUnixTimeSeconds();
+        lock (_gate)
         {
-            return (false, "replayed_nonce");
+            if (_nonces.ContainsKey(request.Nonce))
+            {
+                return (false, "replayed_nonce");
+            }
+
+            _nonces[request.Nonce] = nowSeconds;
+            PruneNoncesLocked(nowSeconds);
+            TrimOldestLocked();
+            Persist();
         }
 
         return (true, string.Empty);
@@ -113,14 +130,91 @@ public sealed class UnlockVerifier
         return (true, string.Empty);
     }
 
-    private void PruneNonces(long nowSeconds)
+    private static Dictionary<string, long> LoadNonces(string? path)
     {
-        foreach (var kv in _nonces)
+        var nonces = new Dictionary<string, long>();
+        if (path is null || !File.Exists(path))
         {
-            if (nowSeconds - kv.Value > NonceTtlSeconds)
+            return nonces;
+        }
+
+        try
+        {
+            var json = File.ReadAllText(path);
+            var loaded = JsonSerializer.Deserialize<Dictionary<string, long>>(json);
+            if (loaded is null)
             {
-                _nonces.TryRemove(kv.Key, out _);
+                ServiceLog.Write($"[verifier] nonce 缓存文件为空，已按空缓存启动: {path}");
+                return nonces;
             }
+
+            var nowSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            foreach (var kv in loaded)
+            {
+                if (nowSeconds - kv.Value <= NonceTtlSeconds)
+                {
+                    nonces[kv.Key] = kv.Value;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Write($"[verifier] 读取 nonce 缓存失败，已按空缓存启动: {ex.Message}");
+            nonces.Clear();
+        }
+
+        return nonces;
+    }
+
+    private void PruneNoncesLocked(long nowSeconds)
+    {
+        var expired = _nonces
+            .Where(kv => nowSeconds - kv.Value > NonceTtlSeconds)
+            .Select(kv => kv.Key)
+            .ToList();
+        foreach (var key in expired)
+        {
+            _nonces.Remove(key);
+        }
+    }
+
+    private void TrimOldestLocked()
+    {
+        while (_nonces.Count > MaxPersistedNonces)
+        {
+            var oldest = _nonces
+                .OrderBy(kv => kv.Value)
+                .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+                .First()
+                .Key;
+            _nonces.Remove(oldest);
+        }
+    }
+
+    private void Persist()
+    {
+        var path = _nonceFilePath;
+        if (path is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            var tempPath = path + ".tmp";
+            var json = JsonSerializer.Serialize(_nonces);
+            File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            ServiceLog.Write($"[verifier] 写入 nonce 缓存失败: {ex.Message}");
         }
     }
 }

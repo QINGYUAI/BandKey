@@ -46,7 +46,7 @@ catch
 }
 
 var pairing = new PairingManager(options.PairPin, serverIdentity);
-var verifier = new UnlockVerifier(store);
+var verifier = new UnlockVerifier(store, Path.Combine(dataDir, "nonces.json"));
 var credentials = new CredentialStore(dataDir);
 var autoUnlock = new AutoUnlockState(() =>
     (store.Devices.Count > 0 || usbKeys.Count > 0)
