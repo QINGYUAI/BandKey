@@ -1,6 +1,6 @@
 # BandKey 状态查询与最终解锁回执
 
-> 适用版本：`1.11.0` · [文档索引](README.md) · [通信协议](protocol.md) ·
+> 适用版本：`1.12.0` · [文档索引](README.md) · [通信协议](protocol.md) ·
 > [安全模型](security.md)
 
 协议 v2 修正的两个状态语义在当前 v3 中保持不变：
@@ -23,7 +23,7 @@
   "type": "status_result",
   "payload": {
     "protocolVersion": 3,
-    "serverVersion": "1.11.0",
+    "serverVersion": "1.12.0",
     "pcName": "DESKTOP-ABC",
     "online": true,
     "paired": true,
@@ -138,7 +138,7 @@ CP 同时把最终结果原子写入 `C:\ProgramData\BandKey\outcomes\<requestId
 
 `unlock_status` 的 `deviceId` 校验不改变 `protocolVersion`（仍为 3）：
 
-- 未包含本次改动的旧构建（版本号同为 `1.11.0`）查询 `unlock_status` 不携带 `deviceId`，
+- 1.11.0 及更早的旧客户端查询 `unlock_status` 不携带 `deviceId`，
   对已升级服务会收到 `bad_request`。旧客户端没有该错误的升级映射，不同界面可能显示
   “解锁失败”，或直接显示原始的“缺少 deviceId”错误文本，即使电脑已实际受理；需要升级
   手机端。

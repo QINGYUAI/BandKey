@@ -220,8 +220,8 @@ BLE 需要 Windows 10 1809+ 和支持 Peripheral 角色的适配器。同一适�
 | `windows\BandKeyTray\BandKeyTray.csproj` | `<Version>x.y.z</Version>` |
 | `android\app\build.gradle.kts` | `bandKeyVersionName` 和 `versionCode` |
 
-`versionCode` 必须单调递增，不能重复使用已发布的值。当前版本为 `1.11.0` /
-`versionCode 20`。
+`versionCode` 必须单调递增，不能重复使用已发布的值。当前版本为 `1.12.0` /
+`versionCode 21`。
 
 ## 统一打包
 
@@ -245,9 +245,9 @@ BLE 需要 Windows 10 1809+ 和支持 Peripheral 角色的适配器。同一适�
 
 ```text
 dist/
-├── 1.11.0/
-│   ├── BandKey-1.11.0-windows-x64.exe
-│   ├── BandKey-1.11.0-android.apk
+├── 1.12.0/
+│   ├── BandKey-1.12.0-windows-x64.exe
+│   ├── BandKey-1.12.0-android.apk
 │   └── SHA256SUMS.txt
 └── latest/
     ├── BandKey-Setup.exe

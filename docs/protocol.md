@@ -1,6 +1,6 @@
 # BandKey 通信协议 v3
 
-> 适用版本：`1.11.0` · [文档索引](README.md) · [系统架构](architecture.md) ·
+> 适用版本：`1.12.0` · [文档索引](README.md) · [系统架构](architecture.md) ·
 > [安全模型](security.md)
 
 手机（Android）与 Windows 服务（`BandKeyService`）之间使用同一套 JSON 消息与签名
@@ -9,7 +9,7 @@
 当前 `protocolVersion` 为 3。v3 只收紧配对握手；`status` 和 `unlock` 的 v2 语义保持
 兼容。已经配对的旧客户端仍可对已升级服务发起解锁，但新配对要求手机和电脑端都支持
 v3。`unlock_status` 的消息与状态语义保持不变，但服务端要求携带发起设备的
-`deviceId`（见下文“查询最终结果”）；未包含本次改动的旧客户端查询已升级服务会收到
+`deviceId`（见下文“查询最终结果”）；1.12.0 之前的旧客户端查询已升级服务会收到
 `bad_request`。
 
 | 通道 | 地址 | 编码 | 用途 |

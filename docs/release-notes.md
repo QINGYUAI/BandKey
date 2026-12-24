@@ -1,7 +1,36 @@
 # 版本记录
 
-当前最新版本为 `1.11.0`。下载地址：
+当前最新版本为 `1.12.0`。下载地址：
 [GitHub Releases](https://github.com/QINGYUAI/BandKey/releases/latest)。
+
+## 1.12.0
+
+状态查询绑定设备、nonce 重放缓存持久化与测试工程化。
+
+### 更新内容
+
+- 安全：`unlock_status` 必须携带发起解锁的设备 `deviceId`，服务端校验请求归属；
+  缺失返回 `bad_request`，设备不匹配或 U 盘触发的记录返回 `unknown_request`，不暴露
+  记录是否存在。协议版本保持 v3。
+- 安全：解锁 nonce 重放缓存持久化到 `C:\ProgramData\BandKey\nonces.json`，服务重启后
+  仍能拒绝重放；缓存按 300 秒 TTL 与 4096 条上限裁剪，文件损坏或写入失败不阻断解锁。
+- 安全：保存的 Windows 密码被系统拒绝后，自动解锁状态机内部也拒绝新的解锁请求，
+  需在托盘重新保存凭据后恢复。
+- 发布：`build-release.ps1` 在构建前扫描 `installer/` 与 Windows 托盘启动代码，发现
+  `--dev` 参数即中止发布。
+- 测试：新增 `windows/BandKeyService.Tests`（xUnit），覆盖解锁验签与防重放、nonce
+  持久化与重启裁剪、状态归属、设备撤销签名、CP 结果日志补收、自动解锁状态与 U 盘
+  卷标识；CI 增加 `dotnet test`。
+- Android：`MainActivity.kt` 按职责拆分为 8 个同包文件，行为与界面保持不变；状态查询
+  携带当前设备标识。
+- 版本升级至 `1.12.0 / versionCode 21`。
+
+升级说明：
+
+- 请同时升级电脑端与 Android 端。1.11.0 及更早的 Android 客户端查询已升级电脑的
+  状态会收到 `bad_request`，可能显示解锁失败或“缺少 deviceId”；新 Android 对旧电脑
+  服务仍兼容。
+- 本次未修改凭据提供程序；如系统仍在加载旧版组件，按既有建议重启或注销再登录。
 
 ## 1.11.0
 
