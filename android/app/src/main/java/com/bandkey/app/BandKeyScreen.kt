@@ -482,12 +482,12 @@ internal fun BandKeyScreen(
     suspend fun awaitUnlockOutcome(
         client: ProtocolClient,
         requestId: Long,
-        deviceId: String
+        ownerDeviceId: String
     ): Pair<String, String?> {
         val deadline = System.currentTimeMillis() + 12_000
         while (System.currentTimeMillis() < deadline) {
             val response = try {
-                client.unlockStatus(requestId, deviceId)
+                client.unlockStatus(requestId, ownerDeviceId)
             } catch (e: ProtocolException) {
                 if (e.message.orEmpty().contains("unknown_type")) {
                     return "submitted" to null
@@ -507,7 +507,8 @@ internal fun BandKeyScreen(
 
     fun unlock(channelLabel: String? = null, nfcKeyHint: String? = null) {
         val pair = keyPair
-        if (pair == null || deviceId.isEmpty()) {
+        val launchDeviceId = deviceId
+        if (pair == null || launchDeviceId.isEmpty()) {
             openPairing()
             return
         }
@@ -530,7 +531,7 @@ internal fun BandKeyScreen(
                 runWithTransport { client ->
                     val result = client.unlock(
                         keyPair = pair,
-                        deviceId = deviceId,
+                        deviceId = launchDeviceId,
                         method = if (nfcKeyHint == null) "phone" else "nfc",
                         keyHint = nfcKeyHint
                     )
@@ -544,7 +545,7 @@ internal fun BandKeyScreen(
                         throw ProtocolException("bad_response: 电脑没有返回解锁请求编号")
                     }
 
-                    val (state, error) = awaitUnlockOutcome(client, requestId, deviceId)
+                    val (state, error) = awaitUnlockOutcome(client, requestId, launchDeviceId)
                     outcomeState = state
                     if (state == "failed") {
                         throw ProtocolException("unlock_failed:${error ?: "logon_failure"}")
@@ -649,7 +650,7 @@ internal fun BandKeyScreen(
                             status = uiError?.title ?: "解锁失败"
                         }
                         "unknown" -> {
-                            receiptNotice = "电脑已重启或请求记录已过期，请重新发起解锁。"
+                            receiptNotice = "电脑已重启、请求记录不存在，或当前设备与发起设备不一致，请重新发起解锁。"
                         }
                         else -> {
                             receiptNotice = "Windows 尚未返回最终结果，请稍后再次刷新。"

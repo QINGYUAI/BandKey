@@ -83,9 +83,11 @@
 `deviceId` 必填，且必须与发起本次 `unlock` 的设备一致：
 
 - 缺少 `deviceId` 或为空白：返回 `error`，`code=bad_request`、`message=缺少 deviceId`。
-- 记录不存在、已过期，或记录不属于该 `deviceId`（包括 U 盘触发、没有发起设备的记录）：
+- 记录不存在（服务已重启、请求从未发起或已超出保留数量被淘汰），或记录不属于该
+  `deviceId`（包括 U 盘触发、没有发起设备的记录）：
   返回 `unlock_status_result`，`state=unknown`、`error=unknown_request`。服务端不区分
-  “记录不存在”和“无权查询”，不暴露记录是否存在。
+  “记录不存在”和“无权查询”，不暴露记录是否存在。超时记录不属于此列：超过 120 秒后
+  记录收敛为 `state=failed`、`error=outcome_timeout`，在保留期内仍可查询。
 
 ```json
 {
@@ -115,28 +117,31 @@ accepted -> submitted -> succeeded
 - `failed`：CP 返回失败，`error` 可能为 `credential_invalid`、`logon_failure`、
   `credential_unreadable`、`component_error`、`component_disconnected`、
   `not_login_scenario`、`outcome_timeout`。
-- `unknown`：`error=unknown_request`，表示记录不存在或已过期、服务已重启，或查询设备
-  与发起设备不一致（含 U 盘触发的记录），手机应提示重新发起。
+- `unknown`：`error=unknown_request`，表示记录不存在（服务已重启、请求从未发起或已超出
+  保留数量被淘汰），或查询设备与发起设备不一致（含 U 盘触发的记录），手机应提示重新
+  发起。超时本身不会返回 `unknown`，而是收敛为 `failed`、`error=outcome_timeout`。
 
 手机轮询超时只能显示“已提交，等待 Windows 完成登录”，不能提前展示“已解锁”。
 
-超时后手机保留 `requestId`，用户可通过“刷新最终状态”再次查询。若服务已重启、记录
-已过期，或查询设备与发起设备不一致，查询会返回 `state=unknown`、
-`error=unknown_request`，手机应提示重新发起解锁。
+超时后手机保留 `requestId`，用户可通过“刷新最终状态”再次查询。若服务已重启（记录丢失）、
+请求从未发起或已超出保留数量被淘汰，或查询设备与发起设备不一致，查询会返回
+`state=unknown`、`error=unknown_request`，手机应提示重新发起解锁；仍在保留期内的超时
+记录会返回 `state=failed`、`error=outcome_timeout`。
 CP 在登录会话切换时可能先断开命名管道，随后才在 `ReportResult` 中得到 Windows
 最终结果。因此服务端在 CP 断开后保留 8 秒宽限期，不会立刻把请求标记失败；
 CP 同时把最终结果原子写入 `C:\ProgramData\BandKey\outcomes\<requestId>.result`，
 服务端在处理 `unlock_status` 时补收该结果。宽限期结束仍无结果时，请求收敛为
-`state=failed`，`error=component_disconnected`；超过 120 秒则收敛为
+`state=failed`，`error=component_disconnected`；超过 120 秒则收敛为 `state=failed`、
 `error=outcome_timeout`。
 
 ## 设备绑定与客户端兼容
 
 `unlock_status` 的 `deviceId` 校验不改变 `protocolVersion`（仍为 3）：
 
-- 旧版 Android（`1.11.0` 及更早版本）查询 `unlock_status` 不携带 `deviceId`，对已升级
-  服务会收到 `bad_request`。旧客户端没有该错误的升级映射，主界面、小组件和 NFC 会把
-  回执显示为“解锁失败”，即使电脑已实际受理；需要升级手机端。
+- 未包含本次改动的旧构建（版本号同为 `1.11.0`）查询 `unlock_status` 不携带 `deviceId`，
+  对已升级服务会收到 `bad_request`。旧客户端没有该错误的升级映射，不同界面可能显示
+  “解锁失败”，或直接显示原始的“缺少 deviceId”错误文本，即使电脑已实际受理；需要升级
+  手机端。
 - 新手机对旧服务仍兼容：旧服务忽略 `unlock_status` 中多余的 `deviceId` 字段，按原有
   逻辑返回状态。
 - 状态只对发起 `unlock` 的设备可见；U 盘触发的记录没有发起设备，不能通过

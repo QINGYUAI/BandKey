@@ -8,8 +8,9 @@
 
 当前 `protocolVersion` 为 3。v3 只收紧配对握手；`status` 和 `unlock` 的 v2 语义保持
 兼容。已经配对的旧客户端仍可对已升级服务发起解锁，但新配对要求手机和电脑端都支持
-v3。`unlock_status` 的消息与状态语义保持不变，但从当前版本起要求携带发起设备的
-`deviceId`（见下文“查询最终结果”），旧版手机查询已升级服务会收到 `bad_request`。
+v3。`unlock_status` 的消息与状态语义保持不变，但服务端要求携带发起设备的
+`deviceId`（见下文“查询最终结果”）；未包含本次改动的旧客户端查询已升级服务会收到
+`bad_request`。
 
 | 通道 | 地址 | 编码 | 用途 |
 | --- | --- | --- | --- |
@@ -244,8 +245,11 @@ unlock:<deviceId>:<nonce>:<timestamp>
 
 - `deviceId` 必填，必须与发起本次 `unlock` 的设备一致；缺少或为空白时返回 `error`
   （`bad_request`）。
-- 记录不存在、已过期、属于其他设备或由 U 盘触发（无发起设备）时，返回
-  `unlock_status_result` 且 `state=unknown`、`error=unknown_request`，不暴露记录是否存在。
+- 记录不存在（服务已重启、请求从未发起或已超出保留数量被淘汰）、属于其他设备或由
+  U 盘触发（无发起设备）时，返回 `unlock_status_result` 且 `state=unknown`、
+  `error=unknown_request`，不暴露记录是否存在。
+- 超时记录不会被当作不存在：超过 120 秒后收敛为 `state=failed`、`error=outcome_timeout`，
+  在保留期内仍可查询。
 - 状态流转、响应字段与客户端兼容性见 [protocol-v2-status.md](protocol-v2-status.md)。
 
 ## 托盘状态接口

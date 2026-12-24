@@ -210,7 +210,7 @@ public static class MessageRouter
                     if (status is null)
                     {
                         return Ok(MessageTypes.UnlockStatusResult, new UnlockStatusResponse(
-                            request?.RequestId ?? 0,
+                            request.RequestId,
                             UnlockOutcomeStore.Unknown,
                             false,
                             "unknown_request",

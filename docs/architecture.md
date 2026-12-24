@@ -139,8 +139,9 @@ accepted → submitted → succeeded
 - `accepted`：服务端验签通过并已投递。
 - `submitted`：CP 已把凭据交给 Windows。
 - `succeeded`：CP 的 `ReportResult` 报告成功。
-- `failed`：凭据错误、登录失败、组件断开或结果超时。
-- `unknown`：服务重启或请求记录已过期，手机应重新发起。
+- `failed`：凭据错误、登录失败、组件断开或结果超时（`outcome_timeout`）。
+- `unknown`：记录不存在（服务重启、请求从未发起或已超出保留数量被淘汰），或查询设备
+  与发起设备不一致；手机应重新发起。超时记录收敛为 `failed` 而不是 `unknown`。
 
 `unlock_result` 中的 `ok=true` 并不等于 Windows 已解锁。最终结果必须通过
 `unlock_status` 查询，详见 [protocol-v2-status.md](protocol-v2-status.md)。

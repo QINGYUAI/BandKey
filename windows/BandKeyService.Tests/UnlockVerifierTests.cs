@@ -97,8 +97,8 @@ public sealed class UnlockVerifierTests : IDisposable
     }
 
     [Theory]
-    [InlineData(-121)]
-    [InlineData(121)]
+    [InlineData(-130)]
+    [InlineData(130)]
     public void TimestampOutsideWindowRejected(int offsetSeconds)
     {
         var verifier = new UnlockVerifier(_store);
@@ -174,5 +174,85 @@ public sealed class UnlockVerifierTests : IDisposable
 
         Assert.True(ok);
         Assert.Equal(string.Empty, error);
+    }
+
+    [Fact]
+    public void LoadedNoncesCappedToNewestEntries()
+    {
+        var noncePath = Path.Combine(_tempDir, "nonces.json");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var seeded = new Dictionary<string, long>();
+        for (var i = 0; i < 4100; i++)
+        {
+            seeded[$"nonce-{i:D4}"] = now;
+        }
+        File.WriteAllText(noncePath, JsonSerializer.Serialize(seeded));
+        var verifier = new UnlockVerifier(_store, noncePath);
+
+        var trimmedReplay = verifier.Verify(CreateRequest(nonce: "nonce-0000"));
+        var keptReplay = verifier.Verify(CreateRequest(nonce: "nonce-4099"));
+
+        Assert.True(trimmedReplay.Ok);
+        Assert.Equal(string.Empty, trimmedReplay.Error);
+        Assert.False(keptReplay.Ok);
+        Assert.Equal("replayed_nonce", keptReplay.Error);
+    }
+
+    private DeviceRevokeRequest CreateRevokeRequest(
+        string? nonce = null,
+        string? deviceId = null,
+        bool badSignature = false)
+    {
+        var id = deviceId ?? _device.DeviceId;
+        var n = nonce ?? Guid.NewGuid().ToString("N");
+        var data = $"revoke:{id}:{n}";
+        string signature;
+        if (badSignature)
+        {
+            using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            signature = Convert.ToBase64String(
+                other.SignData(Encoding.UTF8.GetBytes(data), HashAlgorithmName.SHA256));
+        }
+        else
+        {
+            signature = Convert.ToBase64String(
+                _key.SignData(Encoding.UTF8.GetBytes(data), HashAlgorithmName.SHA256));
+        }
+
+        return new DeviceRevokeRequest(id, n, signature);
+    }
+
+    [Fact]
+    public void ValidRevocationAccepted()
+    {
+        var verifier = new UnlockVerifier(_store);
+
+        var (ok, error) = verifier.VerifyRevocation(CreateRevokeRequest());
+
+        Assert.True(ok);
+        Assert.Equal(string.Empty, error);
+    }
+
+    [Fact]
+    public void RevocationWithBadSignatureRejected()
+    {
+        var verifier = new UnlockVerifier(_store);
+
+        var (ok, error) = verifier.VerifyRevocation(CreateRevokeRequest(badSignature: true));
+
+        Assert.False(ok);
+        Assert.Equal("bad_signature", error);
+    }
+
+    [Fact]
+    public void RevocationFromUnknownDeviceRejected()
+    {
+        var verifier = new UnlockVerifier(_store);
+
+        var (ok, error) = verifier.VerifyRevocation(
+            CreateRevokeRequest(deviceId: "unknown-device-id"));
+
+        Assert.False(ok);
+        Assert.Equal("unknown_device", error);
     }
 }

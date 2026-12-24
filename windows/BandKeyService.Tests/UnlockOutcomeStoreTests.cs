@@ -101,4 +101,41 @@ public sealed class UnlockOutcomeStoreTests
         Assert.Equal("delivery_failed", snapshot.Error);
         Assert.True(snapshot.Completed);
     }
+
+    [Fact]
+    public void JournalFileRecoversFinalOutcomeAndIsConsumed()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(),
+            "bandkey-outcome-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var store = new UnlockOutcomeStore(dir);
+            store.MarkAccepted(77, "dev-a");
+            var journalPath = Path.Combine(dir, "77.result");
+            File.WriteAllText(journalPath, "success");
+
+            var snapshot = store.Snapshot(77, "dev-a");
+
+            Assert.NotNull(snapshot);
+            Assert.Equal(UnlockOutcomeStore.Succeeded, snapshot.State);
+            Assert.True(snapshot.Success);
+            Assert.True(snapshot.Completed);
+            Assert.Null(snapshot.Error);
+            Assert.Null(store.Snapshot(77, "other-device"));
+            Assert.False(File.Exists(journalPath));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch
+            {
+                // 临时目录清理失败不影响测试结果
+            }
+        }
+    }
 }

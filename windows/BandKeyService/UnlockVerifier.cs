@@ -84,7 +84,7 @@ public sealed class UnlockVerifier
 
             _nonces[request.Nonce] = nowSeconds;
             PruneNoncesLocked(nowSeconds);
-            TrimOldestLocked();
+            TrimOldest(_nonces);
             Persist();
         }
 
@@ -132,7 +132,7 @@ public sealed class UnlockVerifier
 
     private static Dictionary<string, long> LoadNonces(string? path)
     {
-        var nonces = new Dictionary<string, long>();
+        var nonces = new Dictionary<string, long>(StringComparer.Ordinal);
         if (path is null || !File.Exists(path))
         {
             return nonces;
@@ -156,6 +156,8 @@ public sealed class UnlockVerifier
                     nonces[kv.Key] = kv.Value;
                 }
             }
+
+            TrimOldest(nonces);
         }
         catch (Exception ex)
         {
@@ -178,16 +180,22 @@ public sealed class UnlockVerifier
         }
     }
 
-    private void TrimOldestLocked()
+    private static void TrimOldest(Dictionary<string, long> nonces)
     {
-        while (_nonces.Count > MaxPersistedNonces)
+        var excess = nonces.Count - MaxPersistedNonces;
+        if (excess <= 0)
         {
-            var oldest = _nonces
-                .OrderBy(kv => kv.Value)
-                .ThenBy(kv => kv.Key, StringComparer.Ordinal)
-                .First()
-                .Key;
-            _nonces.Remove(oldest);
+            return;
+        }
+
+        foreach (var key in nonces
+                     .OrderBy(kv => kv.Value)
+                     .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+                     .Take(excess)
+                     .Select(kv => kv.Key)
+                     .ToArray())
+        {
+            nonces.Remove(key);
         }
     }
 
