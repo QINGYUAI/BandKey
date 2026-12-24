@@ -18,6 +18,7 @@ Windows 自身的登录校验，也不能替代 Windows Hello PIN。理解下面
 | 旧版兼容凭据 | `credential.dat` / `username.txt` | DPAPI `LocalMachine`；仅用于升级过渡 |
 | 设备授权列表 | Windows 服务数据目录 | ACL 限制为 SYSTEM/管理员 |
 | 解锁最终结果 | `C:\ProgramData\BandKey\outcomes` | SYSTEM/管理员 ACL |
+| 解锁 nonce 防重放缓存 | `C:\ProgramData\BandKey\nonces.json` | SYSTEM/管理员 ACL；仅保存 nonce 与写入时间（Unix 秒） |
 
 ## 信任边界
 
@@ -69,7 +70,15 @@ unlock:<deviceId>:<nonce>:<timestamp>
 ```
 
 - 签名格式为 ECDSA P-256 / SHA-256 的 P1363 `r||s` Base64。
-- 服务端校验时间偏差 ±120 秒，并缓存 nonce 5 分钟拒绝重放。
+- 服务端校验时间偏差 ±120 秒，并缓存 nonce 5 分钟拒绝重放。缓存持久化到服务数据目录的
+  `nonces.json`（原子写入，最多保留 4096 条），服务重启后仍能拒绝同一 nonce 的重放；
+  文件缺失或损坏时以空缓存启动，写入失败不阻断解锁。
+- `unlock_status` 必须携带发起本次解锁的 `deviceId`，只返回该设备自己的请求状态：
+  缺少或为空白返回 `bad_request`；记录不存在、设备不匹配，或记录由 U 盘触发（没有
+  发起设备）统一返回 `state=unknown`、`error=unknown_request`，不暴露记录是否存在。
+- `deviceId` 绑定是明文比较而非签名认证：查询接口不要求签名，任何能访问服务入口并
+  知道 `deviceId` 与 `requestId` 的客户端仍可读取该请求的状态。它只限制正常客户端
+  跨设备查询与误用，不构成强身份认证；状态内容不包含密码或凭据材料。
 - `method` 和 `keyHint` 只用于展示，不参与授权。
 - 只有服务端验签通过、设备仍被授权、凭据可用且 CP 已连接时，请求才会进入投递窗口。
 - `UNLOCK_READY` 不代表电脑已锁定，也不代表登录一定成功。
@@ -166,6 +175,8 @@ Windows 或域策略拒绝该密码后，服务会标记 `credentialRejected` �
   配对应在可信局域网或近场环境中完成；不要把设备名称、指纹或 PIN 交给他人核对。
 - 指纹核对依赖用户主动比较。如果用户在未查看电脑托盘指纹的情况下直接确认，
   主动中间人防护会失效。
+- 状态查询不做签名认证：`unlock_status` 仅按明文 `deviceId` 绑定发起设备，不能阻止
+  能观察明文通道并知道 `deviceId`/`requestId` 的客户端查询请求状态。
 
 ## 部署建议
 

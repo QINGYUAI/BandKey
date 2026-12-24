@@ -6,9 +6,10 @@
 手机（Android）与 Windows 服务（`BandKeyService`）之间使用同一套 JSON 消息与签名
 协议，可运行在三种业务传输通道上；UDP 只负责局域网发现。
 
-当前 `protocolVersion` 为 3。v3 只收紧配对握手；`status`、`unlock` 和
-`unlock_status` 的 v2 语义保持兼容。已经配对的旧客户端仍可对已升级服务发起解锁，
-但新配对要求手机和电脑端都支持 v3。
+当前 `protocolVersion` 为 3。v3 只收紧配对握手；`status` 和 `unlock` 的 v2 语义保持
+兼容。已经配对的旧客户端仍可对已升级服务发起解锁，但新配对要求手机和电脑端都支持
+v3。`unlock_status` 的消息与状态语义保持不变，但从当前版本起要求携带发起设备的
+`deviceId`（见下文“查询最终结果”），旧版手机查询已升级服务会收到 `bad_request`。
 
 | 通道 | 地址 | 编码 | 用途 |
 | --- | --- | --- | --- |
@@ -43,7 +44,7 @@ NDJSON 通道要求每条消息以 `\n` 结尾。当前实现的消息上限：
   （`r||s`，64 字节）的 Base64。
 - 电脑身份签名：`ECDSA P-256 / SHA-256`，签名为 **DER/RFC 3279 序列**的 Base64。
 - 公钥编码：**SubjectPublicKeyInfo (SPKI) DER** 的 Base64，与 Java/Kotlin 的 `ECPublicKey.encoded`、C# 的 `ECDsa.ExportSubjectPublicKeyInfo()` 互通。
-- 防重放：随机 `nonce`（8~128 字符）+ Unix 秒级 `timestamp`。服务端校验时间偏差 ±120 秒，并缓存 nonce 5 分钟。
+- 防重放：随机 `nonce`（8~128 字符）+ Unix 秒级 `timestamp`。服务端校验时间偏差 ±120 秒，并缓存 nonce 5 分钟；缓存持久化到服务数据目录的 `nonces.json`，服务重启后仍拒绝重放。
 - 配对 PIN 与电脑身份指纹共同建立首次信任；后续解锁只依赖手机私钥签名。
 - 电脑身份指纹为 `SHA-256(SPKI DER)` 前 8 字节的大写十六进制，按 4 位分组，例如
   `A1B2-C3D4-E5F6-7890`。
@@ -233,8 +234,19 @@ unlock:<deviceId>:<nonce>:<timestamp>
 }
 ```
 
-`requestId` 单调递增。它只表示请求已投递；最终登录结果需继续查询
-`unlock_status`，状态与字段说明见 [protocol-v2-status.md](protocol-v2-status.md)。
+`requestId` 单调递增。它只表示请求已投递；最终登录结果需继续查询 `unlock_status`。
+
+### 查询最终结果
+
+```json
+{ "type": "unlock_status", "payload": { "requestId": 1, "deviceId": "…" } }
+```
+
+- `deviceId` 必填，必须与发起本次 `unlock` 的设备一致；缺少或为空白时返回 `error`
+  （`bad_request`）。
+- 记录不存在、已过期、属于其他设备或由 U 盘触发（无发起设备）时，返回
+  `unlock_status_result` 且 `state=unknown`、`error=unknown_request`，不暴露记录是否存在。
+- 状态流转、响应字段与客户端兼容性见 [protocol-v2-status.md](protocol-v2-status.md)。
 
 ## 托盘状态接口
 
