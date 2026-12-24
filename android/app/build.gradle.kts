@@ -6,7 +6,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val bandKeyVersionName = "1.12.0"
+val bandKeyVersionName = "1.12.1"
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties()
@@ -33,7 +33,7 @@ android {
         applicationId = "com.bandkey.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
+        versionCode = 22
         versionName = bandKeyVersionName
     }
 

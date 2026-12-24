@@ -1,7 +1,25 @@
 # 版本记录
 
-当前最新版本为 `1.12.0`。下载地址：
+当前最新版本为 `1.12.1`。下载地址：
 [GitHub Releases](https://github.com/QINGYUAI/BandKey/releases/latest)。
+
+## 1.12.1
+
+Windows 安装包改为代码签名构建（自签名测试证书）。
+
+### 更新内容
+
+- Windows 服务、托盘、凭据提供程序和安装包统一使用自签名证书
+  `CN=BandKey Local Signing` 签名并打时间戳，托盘内置对应发布者证书的 SHA-256 指纹。
+- 新增 `BandKeyLocalSigning.cer`（公钥证书，不含私钥）随 Release 分发。
+- 版本升级至 `1.12.1 / versionCode 22`。
+
+升级说明：
+
+- 该证书为自签名测试证书，Windows 不会自动信任。请先将 `BandKeyLocalSigning.cer`
+  导入“受信任的根证书颁发机构”和“受信任的发布者”，否则仍会提示未签名或不受信任。
+- 既有未签名版本（`1.12.0` 及更早）内置的发布者指纹为空，必须手动安装一次
+  `1.12.1`；此后在已信任该证书的电脑上才能通过应用内更新。
 
 ## 1.12.0
 

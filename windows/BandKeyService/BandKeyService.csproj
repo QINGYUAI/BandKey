@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>BandKeyService</RootNamespace>
     <AssemblyName>BandKeyService</AssemblyName>
-    <Version>1.12.0</Version>
+    <Version>1.12.1</Version>
   </PropertyGroup>
 
   <ItemGroup>
